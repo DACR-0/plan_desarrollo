@@ -27,7 +27,7 @@ planes/
 ├── migration.sql             ← Migración v1.1
 ├── migration_seguimiento.sql ← Migración v2.0: seguimiento por áreas
 ├── migration_flujo_aprobacion.sql ← Migración v3.0: flujo Encargado → Líder → Admin
-├── docs/                     ← Arquitectura y manual de usuario
+├── docs/                     ← Arquitectura, manual de usuario y guía de instalación en servidor
 ├── server/                   ← Backend Node.js + Express
 │   ├── config/               ← Configuración de base de datos
 │   ├── controllers/          ← Lógica de negocio
@@ -51,6 +51,8 @@ planes/
 ---
 
 ## Instalación paso a paso
+
+> Esta sección describe la instalación en un equipo de desarrollo. Para producción (Ubuntu + MySQL + Node.js + PM2 + Nginx + HTTPS) siga [docs/guia_instalacion_servidor.md](docs/guia_instalacion_servidor.md).
 
 ### Paso 1 – Clonar el repositorio
 

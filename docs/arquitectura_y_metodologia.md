@@ -147,7 +147,8 @@ El sistema sigue una arquitectura de **tres capas clásica** (presentación – 
 planes/
 ├── docs/                          ← Documentación del proyecto
 │   ├── arquitectura_y_metodologia.md
-│   └── manual_usuario.md
+│   ├── manual_usuario.md
+│   └── guia_instalacion_servidor.md ← Despliegue en producción
 ├── base_de_datos/
 │   └── sigepu_completo.sql        ← Script ÚNICO: estructura final + datos de ejemplo
 ├── database.sql                   ← Esquema v1.0 (histórico)
@@ -694,6 +695,10 @@ Ejecute, en orden, solo las migraciones que falten:
 | 1.1 | `migration.sql` | `planes.vigente`; variables con alcance de plan |
 | 2.0 | `migration_seguimiento.sql` | Rol encargado, períodos, `usuario_area`, solicitudes |
 | 3.0 | `migration_flujo_aprobacion.sql` | Rol líder, flujo de dos etapas, adjuntos múltiples, historial |
+
+### Despliegue en producción
+
+La preparación del servidor (MySQL, Node.js, PM2, Nginx, HTTPS, firewall y respaldos) se describe en [guia_instalacion_servidor.md](guia_instalacion_servidor.md).
 
 ### Respaldo con datos reales
 
