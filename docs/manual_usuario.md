@@ -1,8 +1,8 @@
 # SIGEPU — Sistema de Gestión del Plan de Desarrollo Universitario
 ## Manual de Usuario
 
-**Versión:** 1.0
-**Fecha:** Febrero 2026
+**Versión:** 2.0
+**Fecha:** Noviembre 2026
 
 ---
 
@@ -19,8 +19,10 @@
 9. [Variables](#9-variables)
 10. [Reportes](#10-reportes)
 11. [Usuarios](#11-usuarios)
-12. [Cambiar Contraseña](#12-cambiar-contraseña)
-13. [Preguntas Frecuentes](#13-preguntas-frecuentes)
+12. [Períodos de Seguimiento](#12-períodos-de-seguimiento)
+13. [Solicitudes de Cambio de Variables](#13-solicitudes-de-cambio-de-variables)
+14. [Cambiar Contraseña](#14-cambiar-contraseña)
+15. [Preguntas Frecuentes](#15-preguntas-frecuentes)
 
 ---
 
@@ -31,14 +33,19 @@
 - Ver el avance de metas e indicadores en tiempo real.
 - Consultar el cumplimiento por área estratégica.
 - Actualizar los datos (variables) que alimentan los cálculos automáticos.
+- Solicitar, revisar y aprobar cambios en las variables de cada área, con documentos de soporte.
 - Exportar reportes en PDF o Excel.
 
-El sistema tiene dos tipos de usuario:
+El sistema tiene cuatro tipos de usuario:
 
 | Tipo | ¿Qué puede hacer? |
 |---|---|
-| **Administrador** | Ver todo + crear, editar y eliminar registros |
-| **Consultor** | Solo consultar información (sin modificar) |
+| **Administrador** | Ver todo + crear, editar y eliminar registros. Da la **aprobación final** a las solicitudes de cambio de todas las áreas |
+| **Consultor** | Solo consultar información y el estado de las solicitudes (sin modificar) |
+| **Encargado de Área** | Registrar solicitudes de cambio de las variables de **su** área, con justificación y documentos de soporte |
+| **Líder de Área** | Revisar las solicitudes de **su** área y aprobarlas o rechazarlas con observaciones |
+
+> Cada área estratégica tiene **un** encargado y **un** líder. Los asigna el administrador en **Usuarios**.
 
 ---
 
@@ -72,14 +79,18 @@ Al ingresar verá la pantalla principal con dos elementos de navegación:
 📐  Metas
 🔢  Variables
 📄  Reportes
-👤  Usuarios       (solo administradores)
-📅  Períodos       (solo administradores)
-📬  Solicitudes
+
+SEGUIMIENTO
+📬  Solicitudes de Cambio   (todos los usuarios)
+📅  Períodos                (solo administradores)
+
+ADMINISTRACIÓN
+👤  Usuarios                (solo administradores)
 ```
 
 **Barra superior**
 - Nombre del plan activo (puede cambiarlo desde el selector).
-- Nombre del usuario conectado.
+- Correo del usuario conectado y su rol (Administrador, Consultor, Encargado de Área o Líder de Área).
 - Botón de cerrar sesión.
 
 ### Cambiar el plan activo
@@ -323,19 +334,115 @@ Haga clic en **Usuarios** en el menú. Verá todos los usuarios registrados con 
    - **Nombre completo**
    - **Correo electrónico** (será el nombre de usuario para ingresar)
    - **Contraseña inicial**
-   - **Rol**: Administrador o Consultor
+   - **Rol**: Consultor, Administrador, Encargado de Área Estratégica o Líder de Área Estratégica
+   - **Áreas estratégicas asignadas** (solo para Encargado y Líder): marque las áreas a su cargo.
 3. Haga clic en **Guardar**.
 
 > El nuevo usuario podrá iniciar sesión de inmediato con las credenciales creadas. Se recomienda pedirle que cambie su contraseña al primer ingreso.
 
+### Asignar encargados y líderes a las áreas
+
+- Cada área admite **un solo encargado y un solo líder**. En la lista de áreas del formulario, las que ya tienen ese cargo ocupado aparecen deshabilitadas con el texto *"asignada a …"*.
+- Para cambiar al responsable de un área, primero quite el área al usuario actual (o desactívelo) y luego asígnela al nuevo.
+- El cuadro **Responsables por área estratégica**, en la parte superior de la página, muestra quién es el encargado y el líder de cada área. Las áreas marcadas con ⚠️ **Sin asignar** no pueden tramitar solicitudes hasta completar sus responsables.
+
+> Si cambia el **rol** de un usuario, este debe cerrar sesión y volver a ingresar para que el cambio aplique. Los cambios de **áreas** aplican de inmediato.
+
 ### Activar o desactivar un usuario
 
-- Haga clic en el ícono de estado 🔘 junto al usuario para cambiar entre activo / inactivo.
+- Edite el usuario y cambie el campo **Estado**, o use el ícono de papelera 🗑️ para desactivarlo.
 - Los usuarios inactivos no pueden iniciar sesión.
+- Al desactivar un encargado o líder, su cargo en el área queda libre para asignarlo a otra persona. Su nombre se conserva en el historial de las solicitudes en que participó.
 
 ---
 
-## 12. Cambiar Contraseña
+## 12. Períodos de Seguimiento
+
+> Solo disponible para **administradores**.
+
+Los encargados solo pueden registrar solicitudes mientras haya un período **activo** y la fecha actual esté entre su inicio y su cierre.
+
+1. En el menú, haga clic en **Períodos** y luego en **+ Nuevo Periodo**.
+2. Ingrese el nombre (ej.: "Seguimiento II-2026"), la fecha de inicio y la fecha de cierre. Haga clic en **Crear**.
+3. Cuando quiera abrir el reporte, haga clic en **Activar** ▶️.
+4. Al terminar, haga clic en **Cerrar** ⏹️. Los encargados ya no podrán enviar solicitudes en ese período.
+
+> Cerrar un período **no** detiene las solicitudes ya enviadas: líderes y administrador pueden seguir resolviéndolas.
+
+---
+
+## 13. Solicitudes de Cambio de Variables
+
+Las variables que pertenecen a un área estratégica no se modifican directamente. El encargado del área solicita el cambio, el líder lo revisa y el administrador da la aprobación final. **El valor de la variable solo cambia cuando el administrador aprueba.**
+
+```
+  Encargado registra  →  Líder revisa  →  Administrador aprueba  →  Valor actualizado
+                              ↓                    ↓
+                          Rechazada            Rechazada
+                         (fin, sin cambios)   (fin, sin cambios)
+```
+
+### Estados de una solicitud
+
+| Estado | Significado | Siguiente paso |
+|---|---|---|
+| 🟡 **Pendiente líder** | Recién registrada | El líder del área la aprueba o la rechaza |
+| 🔴 **Rechazada por el líder** | El líder no la aprobó | Ninguno. El valor no cambia |
+| 🔵 **Pendiente administrador** | El líder la aprobó | El administrador la aprueba o la rechaza |
+| 🟢 **Aprobada y aplicada** | El administrador la aprobó | Ninguno. La variable ya tiene el nuevo valor y los indicadores se recalcularon |
+| 🔴 **Rechazada por el admin.** | El administrador no la aprobó | Ninguno. El valor no cambia |
+
+Una solicitud rechazada no se puede reabrir. Si es necesario, el encargado registra una nueva con la información corregida.
+
+### 13.1 Registrar una solicitud (Encargado de Área)
+
+1. En el menú, haga clic en **Solicitudes de Cambio**. Verifique el aviso verde de **Periodo activo**; si aparece un aviso amarillo, no hay período abierto.
+2. Haga clic en **+ Nueva Solicitud**.
+3. Seleccione la **variable**. Solo aparecen las variables de su área. El sistema muestra su valor actual.
+4. Escriba el **nuevo valor propuesto**.
+5. Escriba la **justificación** del cambio.
+6. Adjunte los **documentos soporte**: haga clic en el recuadro o arrastre los archivos.
+   - Puede adjuntar hasta **10 archivos** de máximo **10 MB** cada uno.
+   - Formatos: PDF, Word (.doc, .docx, .odt), Excel (.xls, .xlsx, .ods, .csv), PowerPoint (.ppt, .pptx), texto (.txt) e imágenes (.png, .jpg, .gif, .webp).
+   - Para quitar un archivo antes de enviar, haga clic en la ✕ junto a su nombre.
+7. Haga clic en **Enviar a revisión del líder**.
+
+> Solo puede haber **una solicitud en trámite** por variable en cada período. Si el sistema indica que el área no tiene líder asignado, comuníquese con el administrador.
+
+### 13.2 Revisar una solicitud (Líder de Área)
+
+1. Ingrese a **Solicitudes de Cambio**. La pestaña **Por revisar** muestra las solicitudes de su área que esperan su decisión.
+2. Haga clic en el ícono 👁️ para ver el detalle: valores, justificación y documentos soporte (haga clic en un documento para descargarlo).
+3. Haga clic en **Aprobar** o **Rechazar**.
+   - Al aprobar, la observación es opcional. La solicitud pasa a la bandeja del administrador; **el valor todavía no cambia**.
+   - Al rechazar, la **observación es obligatoria**: explique el motivo para que el encargado lo conozca.
+
+> Solo verá las solicitudes de las áreas que lidera.
+
+### 13.3 Aprobación final (Administrador)
+
+1. Ingrese a **Solicitudes de Cambio**. La pestaña **Por revisar** muestra las solicitudes que ya aprobaron los líderes.
+2. Revise el detalle, la observación del líder y los documentos.
+3. Haga clic en **Aprobar** o **Rechazar**.
+   - Al **aprobar**, el sistema actualiza el valor de la variable, lo registra en su historial y **recalcula automáticamente todos los indicadores** del plan.
+   - Al **rechazar**, la observación es obligatoria y la variable conserva su valor.
+
+> El administrador puede ver las solicitudes de todas las áreas en cualquier estado, pero solo puede decidir sobre las que ya aprobó el líder.
+
+### 13.4 Consultar el historial de una solicitud
+
+Cualquier usuario que pueda ver una solicitud puede abrir su detalle (ícono 👁️). Allí encontrará:
+
+- Una barra de etapas (Registro → Revisión líder → Aprobación admin.) con el punto en que va la solicitud.
+- El valor anterior y el propuesto, la justificación y los documentos soporte.
+- Las observaciones del líder y del administrador.
+- El **Historial**: cada acción con el nombre de la persona y la fecha y hora.
+
+Use los botones de la parte superior de la lista (**Todas**, **Pendiente líder**, **Pendiente administrador**, etc.) para filtrar por estado. Cada botón muestra cuántas solicitudes hay en ese estado.
+
+---
+
+## 14. Cambiar Contraseña
 
 Cualquier usuario puede cambiar su propia contraseña:
 
@@ -348,7 +455,7 @@ Cualquier usuario puede cambiar su propia contraseña:
 
 ---
 
-## 13. Preguntas Frecuentes
+## 15. Preguntas Frecuentes
 
 **¿Por qué no veo datos en el Dashboard?**
 Verifique que haya un plan seleccionado en la barra superior y que ese plan tenga indicadores y variables configurados.
@@ -370,6 +477,21 @@ Es una expresión matemática que el sistema evalúa automáticamente. Por ejemp
 `(Pub_Scopus + Pub_WoS) / Docentes_TC * 100`
 significa: *(publicaciones en Scopus + publicaciones en WoS) dividido entre docentes a tiempo completo, multiplicado por 100*.
 Los nombres en la fórmula deben coincidir exactamente con los nombres de las variables del plan.
+
+**Soy encargado y el botón "Nueva Solicitud" está deshabilitado.**
+No hay un período de seguimiento activo. Solo el administrador puede abrirlo, desde **Períodos**.
+
+**No aparece la variable que quiero modificar.**
+La lista solo muestra las variables asignadas a su área. Si la variable debe pertenecer a su área, pida al administrador que la asigne.
+
+**Aprobé una solicitud como líder, pero el valor de la variable no cambió.**
+Es lo esperado. El valor solo cambia cuando el **administrador** da la aprobación final.
+
+**¿Puedo modificar o retirar una solicitud ya enviada?**
+No. Si contiene un error, pida al líder que la rechace con una observación y registre una nueva.
+
+**¿Por qué el valor anterior de una solicitud no coincide con el valor actual de la variable?**
+El valor anterior es el que tenía la variable cuando se registró la solicitud. Si después cambió por otro motivo (por ejemplo, una edición directa del administrador), la aprobación final reemplaza el valor que tenga la variable en ese momento; el sistema guarda en la auditoría cuál era ese valor.
 
 **Olvidé mi contraseña, ¿qué hago?**
 Contacte al administrador del sistema para que restablezca su contraseña. El sistema no tiene función de recuperación automática por correo.

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit, Trash2, ShieldCheck, User, Building2 } from 'lucide-react';
+import { Plus, Edit, Trash2, ShieldCheck, User, Building2, UserCheck, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
@@ -9,8 +9,12 @@ import { usePlan } from '../context/PlanContext';
 const ROL_LABELS = {
   admin:            { label: 'Admin',        color: 'badge-blue',  icon: ShieldCheck },
   consultor:        { label: 'Consultor',    color: 'badge-green', icon: User        },
-  area_estrategica: { label: 'Area Estrat.', color: 'badge-purple', icon: Building2   },
+  area_estrategica: { label: 'Encargado',    color: 'badge-purple', icon: Building2   },
+  lider_area:       { label: 'Líder',        color: 'badge-yellow', icon: UserCheck   },
 };
+
+/** Rol dentro del área para cada rol general que se asigna a áreas */
+const ROL_AREA = { area_estrategica: 'encargado', lider_area: 'lider' };
 
 export default function Usuarios() {
   const { user: currentUser } = useAuth();
@@ -63,6 +67,10 @@ export default function Usuarios() {
     setModal(true);
   };
 
+  // Quién ocupa cada cargo en cada área (solo usuarios activos)
+  const ocupante = (areaId, rolArea) =>
+    usuarios.find(u => u.activo && (u.areas || []).some(a => a.id === areaId && a.rol_area === rolArea));
+
   const handleSave = async e => {
     e.preventDefault();
     try {
@@ -95,6 +103,48 @@ export default function Usuarios() {
       <div className="flex justify-end">
         <button onClick={openCreate} className="btn-primary"><Plus size={16} /> Nuevo Usuario</button>
       </div>
+
+      {/* Cobertura: cada área debe tener un encargado y un líder */}
+      {!loading && areas.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200 bg-gray-50">
+            <h2 className="text-sm font-semibold text-gray-700">Responsables por área estratégica</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-gray-200">
+                <tr>
+                  <th className="text-left px-4 py-2 font-semibold text-gray-600 text-xs">Área</th>
+                  <th className="text-left px-4 py-2 font-semibold text-gray-600 text-xs">Encargado</th>
+                  <th className="text-left px-4 py-2 font-semibold text-gray-600 text-xs">Líder</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {areas.map(a => (
+                  <tr key={a.id}>
+                    <td className="px-4 py-2 text-gray-700">
+                      {a.codigo && <span className="text-xs text-gray-400 mr-1">[{a.codigo}]</span>}
+                      {a.nombre}
+                    </td>
+                    {['encargado', 'lider'].map(r => {
+                      const u = ocupante(a.id, r);
+                      return (
+                        <td key={r} className="px-4 py-2 text-xs">
+                          {u ? <span className="text-gray-700">{u.nombre}</span> : (
+                            <span className="inline-flex items-center gap-1 text-amber-700">
+                              <AlertTriangle size={12} /> Sin asignar
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex justify-center py-16"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-700" /></div>
@@ -197,7 +247,8 @@ export default function Usuarios() {
                 onChange={e => setForm(p => ({ ...p, rol: e.target.value, area_ids: [] }))}>
                 <option value="consultor">Consultor</option>
                 <option value="admin">Administrador</option>
-                <option value="area_estrategica">Usuario de Área Estratégica</option>
+                <option value="area_estrategica">Encargado de Área Estratégica</option>
+                <option value="lider_area">Líder de Área Estratégica</option>
               </select>
             </div>
             {editing && (
@@ -211,8 +262,8 @@ export default function Usuarios() {
             )}
           </div>
 
-          {/* Asignación de áreas - solo para área estratégica */}
-          {form.rol === 'area_estrategica' && (
+          {/* Asignación de áreas - encargados y líderes */}
+          {ROL_AREA[form.rol] && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Áreas estratégicas asignadas
@@ -221,24 +272,33 @@ export default function Usuarios() {
                 <p className="text-xs text-gray-400">No hay áreas disponibles para el plan activo.</p>
               ) : (
                 <div className="space-y-2 max-h-48 overflow-y-auto border border-gray-200 rounded-lg p-3">
-                  {areas.map(a => (
-                    <label key={a.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 rounded p-1">
-                      <input
-                        type="checkbox"
-                        checked={form.area_ids.includes(a.id)}
-                        onChange={() => toggleArea(a.id)}
-                        className="w-4 h-4 rounded border-gray-300 text-primary-600"
-                      />
-                      <span className="text-sm text-gray-700">
-                        {a.codigo && <span className="text-xs text-gray-400 mr-1">[{a.codigo}]</span>}
-                        {a.nombre}
-                      </span>
-                    </label>
-                  ))}
+                  {areas.map(a => {
+                    const otro = ocupante(a.id, ROL_AREA[form.rol]);
+                    const ocupada = otro && otro.id !== editing?.id;
+                    return (
+                      <label key={a.id} className={`flex items-center gap-2 rounded p-1 ${ocupada ? 'opacity-60' : 'cursor-pointer hover:bg-gray-50'}`}>
+                        <input
+                          type="checkbox"
+                          disabled={ocupada}
+                          checked={form.area_ids.includes(a.id)}
+                          onChange={() => toggleArea(a.id)}
+                          className="w-4 h-4 rounded border-gray-300 text-primary-600"
+                        />
+                        <span className="text-sm text-gray-700">
+                          {a.codigo && <span className="text-xs text-gray-400 mr-1">[{a.codigo}]</span>}
+                          {a.nombre}
+                          {ocupada && <span className="text-xs text-gray-400 ml-1">— asignada a {otro.nombre}</span>}
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
               )}
               <p className="text-xs text-gray-400 mt-1">
-                El usuario solo podrá solicitar cambios en variables de las áreas asignadas.
+                {form.rol === 'lider_area'
+                  ? 'El líder revisará y aprobará o rechazará las solicitudes de estas áreas.'
+                  : 'El encargado solo podrá solicitar cambios en variables de las áreas asignadas.'}
+                {' '}Cada área admite un solo encargado y un solo líder.
               </p>
             </div>
           )}

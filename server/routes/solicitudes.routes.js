@@ -5,6 +5,7 @@ const { requireAdmin, requireRole } = require('../middleware/roles');
 const multer  = require('multer');
 const path    = require('path');
 const fs      = require('fs');
+const crypto  = require('crypto');
 
 // ── Configuración de multer ─────────────────────────────────────
 const uploadsDir = path.join(__dirname, '..', 'uploads');
@@ -13,37 +14,52 @@ if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadsDir),
   filename: (_req, file, cb) => {
-    const timestamp = Date.now();
-    const ext       = path.extname(file.originalname);
-    cb(null, `solicitud_${timestamp}${ext}`);
+    // Sufijo aleatorio: evita colisiones al subir varios archivos en el mismo milisegundo
+    const sufijo = crypto.randomBytes(6).toString('hex');
+    const ext    = path.extname(file.originalname).toLowerCase();
+    cb(null, `solicitud_${Date.now()}_${sufijo}${ext}`);
   },
 });
+
+const MAX_ARCHIVOS = 10;
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
+  limits: { fileSize: 10 * 1024 * 1024, files: MAX_ARCHIVOS }, // 10 MB c/u
   fileFilter: (_req, file, cb) => {
-    const allowed = /\.(pdf|doc|docx|xls|xlsx|png|jpg|jpeg)$/i;
+    const allowed = /\.(pdf|doc|docx|odt|txt|xls|xlsx|ods|csv|ppt|pptx|png|jpg|jpeg|gif|webp)$/i;
     if (allowed.test(file.originalname)) cb(null, true);
-    else cb(new Error('Tipo de archivo no permitido. Use PDF, Word, Excel o imágenes.'));
+    else cb(new Error('Tipo de archivo no permitido. Use PDF, Word, Excel, PowerPoint, CSV, texto o imágenes.'));
   },
 });
 
+/** Devuelve 400 (en vez de 500) ante errores de carga: tamaño, cantidad o tipo */
+const subirDocumentos = (req, res, next) =>
+  upload.array('documentos', MAX_ARCHIVOS)(req, res, err => {
+    if (!err) return next();
+    const message = err.code === 'LIMIT_FILE_SIZE'  ? 'Cada archivo debe pesar máximo 10 MB'
+                  : err.code === 'LIMIT_FILE_COUNT' ? `Máximo ${MAX_ARCHIVOS} archivos por solicitud`
+                  : err.message;
+    res.status(400).json({ success: false, message });
+  });
+
+const TODOS = ['admin', 'consultor', 'area_estrategica', 'lider_area'];
+
 router.use(verifyToken);
 
-// Consultar – admin ve todo, area_estrategica ve las propias
-router.get('/',     requireRole('admin','area_estrategica','consultor'), ctrl.getAll);
-router.get('/:id',  requireRole('admin','area_estrategica','consultor'), ctrl.getById);
+// Consulta – cada rol ve lo que le corresponde (ver filtroVisibilidad en el controlador)
+router.get('/',                        requireRole(...TODOS), ctrl.getAll);
+router.get('/:id',                     requireRole(...TODOS), ctrl.getById);
+router.get('/:id/adjuntos/:adjuntoId', requireRole(...TODOS), ctrl.descargarAdjunto);
 
-// Crear – solo usuarios de área (y admin)
-router.post(
-  '/',
-  requireRole('admin','area_estrategica'),
-  upload.single('documento'),
-  ctrl.create
-);
+// Registro – solo el encargado del área
+router.post('/', requireRole('area_estrategica'), subirDocumentos, ctrl.create);
 
-// Resolución – solo admin
+// Etapa 1 – líder del área
+router.put('/:id/lider/aprobar',  requireRole('lider_area'), ctrl.aprobarLider);
+router.put('/:id/lider/rechazar', requireRole('lider_area'), ctrl.rechazarLider);
+
+// Etapa 2 – administrador (aprobación final y aplicación del valor)
 router.put('/:id/aprobar',  requireAdmin, ctrl.aprobar);
 router.put('/:id/rechazar', requireAdmin, ctrl.rechazar);
 

@@ -1,8 +1,8 @@
 # SIGEPU — Sistema de Gestión del Plan de Desarrollo Universitario
 ## Documento de Arquitectura y Metodología
 
-**Versión:** 1.0
-**Fecha:** Febrero 2026
+**Versión:** 2.0
+**Fecha:** Noviembre 2026
 **Clasificación:** Documentación Técnica Interna
 
 ---
@@ -18,9 +18,12 @@
 7. [Capa de Frontend](#7-capa-de-frontend)
 8. [Seguridad y Autenticación](#8-seguridad-y-autenticación)
 9. [Motor de Fórmulas](#9-motor-de-fórmulas)
-10. [API REST — Referencia de Endpoints](#10-api-rest--referencia-de-endpoints)
-11. [Metodología de Desarrollo](#11-metodología-de-desarrollo)
-12. [Decisiones de Diseño](#12-decisiones-de-diseño)
+10. [Flujo de Aprobación de Solicitudes de Cambio](#10-flujo-de-aprobación-de-solicitudes-de-cambio)
+11. [API REST — Referencia de Endpoints](#11-api-rest--referencia-de-endpoints)
+12. [Base de Datos: Instalación y Migraciones](#12-base-de-datos-instalación-y-migraciones)
+13. [Metodología de Desarrollo](#13-metodología-de-desarrollo)
+14. [Decisiones de Diseño](#14-decisiones-de-diseño)
+15. [Historial de Versiones](#15-historial-de-versiones)
 
 ---
 
@@ -33,8 +36,10 @@
 - Definir indicadores con **fórmulas matemáticas** que se evalúan automáticamente a partir de variables configurables.
 - Monitorear el cumplimiento mediante un **tablero de control** con gráficas y semáforos (verde / amarillo / rojo).
 - Exportar reportes en **PDF** y **Excel**.
-- Gestionar usuarios con dos niveles de acceso: Administrador y Consultor.
-- Mantener un **historial de auditoría** de cambios en variables y cálculos de indicadores.
+- Gestionar usuarios con cuatro roles: Administrador, Consultor, Encargado de área y Líder de área.
+- Abrir **períodos de seguimiento** durante los cuales las áreas reportan cambios en sus variables.
+- Tramitar **solicitudes de modificación de variables** con un flujo de aprobación jerárquico (Encargado → Líder → Administrador) y documentos de soporte adjuntos.
+- Mantener un **historial de auditoría** de cambios en variables, cálculos de indicadores y de cada acción sobre las solicitudes.
 
 ---
 
@@ -87,7 +92,7 @@ El sistema sigue una arquitectura de **tres capas clásica** (presentación – 
 2. Axios envía la petición HTTP con el header Authorization: Bearer <JWT>.
 3. Express recibe la petición en la ruta correspondiente.
 4. El middleware verifyToken valida el JWT.
-5. El middleware requireAdmin verifica el rol (si aplica).
+5. El middleware requireAdmin / requireRole verifica el rol (si aplica).
 6. El controlador ejecuta la lógica de negocio y consulta MySQL.
 7. La respuesta JSON regresa al frontend.
 8. React actualiza el estado y renderiza la vista.
@@ -143,9 +148,12 @@ planes/
 ├── docs/                          ← Documentación del proyecto
 │   ├── arquitectura_y_metodologia.md
 │   └── manual_usuario.md
-├── database.sql                   ← Esquema completo + datos de prueba
-├── migration.sql                  ← Scripts de migración
-├── migration_seguimiento.sql
+├── base_de_datos/
+│   └── sigepu_completo.sql        ← Script ÚNICO: estructura final + datos de ejemplo
+├── database.sql                   ← Esquema v1.0 (histórico)
+├── migration.sql                  ← Migración v1.1: plan vigente, variables por plan
+├── migration_seguimiento.sql      ← Migración v2.0: seguimiento por áreas
+├── migration_flujo_aprobacion.sql ← Migración v3.0: flujo Encargado → Líder → Admin
 │
 ├── server/                        ← Backend Node.js
 │   ├── index.js                  ← Punto de entrada; configura Express
@@ -156,8 +164,8 @@ planes/
 │   │   └── db.js                 ← Pool de conexiones MySQL
 │   │
 │   ├── middleware/
-│   │   ├── auth.js               ← Verifica JWT
-│   │   └── roles.js              ← Verifica rol admin
+│   │   ├── auth.js               ← Verifica JWT (401 si es inválido)
+│   │   └── roles.js              ← requireAdmin, requireRole(...roles)
 │   │
 │   ├── routes/                   ← Definición de rutas Express
 │   │   ├── auth.routes.js
@@ -182,12 +190,15 @@ planes/
 │   │   ├── indicadores.controller.js
 │   │   ├── variables.controller.js
 │   │   ├── dashboard.controller.js
-│   │   └── reportes.controller.js
+│   │   ├── reportes.controller.js
+│   │   ├── usuarios.controller.js    ← Usuarios y asignación de áreas
+│   │   ├── periodos.controller.js    ← Períodos de seguimiento
+│   │   └── solicitudes.controller.js ← Flujo de aprobación de solicitudes
 │   │
 │   ├── utils/
 │   │   └── formulaEngine.js      ← Motor de evaluación de fórmulas
 │   │
-│   └── uploads/                  ← Archivos subidos por el sistema
+│   └── uploads/                  ← Documentos soporte de las solicitudes
 │
 └── client/                        ← Frontend React
     ├── package.json
@@ -253,7 +264,7 @@ planes
 | nombre | VARCHAR(255) | Nombre completo |
 | email | VARCHAR(255) UNIQUE | Correo electrónico (usado como login) |
 | password_hash | VARCHAR(255) | Hash bcrypt (cost 10) |
-| rol | ENUM('admin','consultor') | Nivel de acceso |
+| rol | ENUM('admin','consultor','area_estrategica','lider_area') | Rol del usuario (ver §8) |
 | activo | BOOLEAN | Estado de la cuenta |
 | ultimo_acceso | TIMESTAMP | Fecha del último login |
 
@@ -288,8 +299,44 @@ planes
 | nombre | VARCHAR(100) | Nombre usado en fórmulas (único por plan) |
 | valor_actual | DECIMAL(15,4) | Valor numérico actual |
 | unidad | VARCHAR(100) | Unidad de medida |
+| area_id | INT FK NULL | Área estratégica responsable de reportarla |
 
 > **Restricción clave:** `UNIQUE KEY (plan_id, nombre)` — no pueden existir dos variables con el mismo nombre dentro del mismo plan.
+
+### Tablas de Seguimiento y Solicitudes
+
+#### `periodos_seguimiento`
+Ventanas de tiempo en las que las áreas pueden registrar solicitudes. Campos: `plan_id`, `nombre`, `fecha_inicio`, `fecha_cierre`, `estado` (`programado` / `activo` / `cerrado`).
+
+#### `usuario_area`
+Asigna encargados y líderes a las áreas estratégicas.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| usuario_id | INT FK | Usuario asignado |
+| area_id | INT FK | Área estratégica |
+| rol_area | ENUM('encargado','lider') | Cargo dentro del área |
+
+> **Restricciones:** `UNIQUE (area_id, rol_area)` — cada área tiene un solo encargado y un solo líder. `UNIQUE (usuario_id, area_id)` — una persona no ocupa dos cargos en la misma área.
+
+#### `solicitudes_cambio`
+| Campo | Tipo | Descripción |
+|---|---|---|
+| periodo_id / variable_id | INT FK | Período y variable a modificar |
+| area_id | INT FK | Área de la variable al momento de crear la solicitud |
+| usuario_id | INT FK | Encargado que la registra |
+| valor_anterior / valor_propuesto | DECIMAL(15,4) | Valor vigente al registrar y valor solicitado |
+| justificacion | TEXT | Motivo del cambio |
+| estado | ENUM | `pendiente_lider`, `rechazada_lider`, `pendiente_admin`, `aprobada_aplicada`, `rechazada_admin` |
+| lider_id / observacion_lider / fecha_revision_lider | | Resultado de la revisión del líder |
+| aprobado_por / observacion_admin / fecha_resolucion | | Resultado de la decisión del administrador |
+| aplicada_en | TIMESTAMP | Momento en que se aplicó el valor (se fija una sola vez) |
+
+#### `solicitud_adjuntos`
+Uno o varios documentos soporte por solicitud: `archivo_url` (nombre en `server/uploads`), `nombre_original`, `mime_type`, `tamano_bytes`, `subido_por`.
+
+#### `solicitud_historial`
+Una fila por cada acción sobre la solicitud: `accion` (`creada`, `aprobada_lider`, `rechazada_lider`, `aprobada_admin`, `rechazada_admin`), `estado_anterior`, `estado_nuevo`, `usuario_id`, `rol_usuario`, `observacion`, `detalle` (JSON con valores y nombres de adjuntos), `created_at`.
 
 #### Tablas de Auditoría
 
@@ -341,7 +388,13 @@ verifyToken(req, res, next)
 requireAdmin(req, res, next)
   → Verifica req.user.rol === 'admin'
   → Si no es admin: 403 Forbidden
+
+requireRole(...roles)
+  → Verifica que req.user.rol esté en la lista
+  → Ej.: requireRole('lider_area') en la revisión del líder
 ```
+
+> Las reglas por **área** (un encargado solo registra en su área, un líder solo revisa su área) no dependen del token: se consultan en `usuario_area` en cada petición, por lo que un cambio de asignación aplica de inmediato.
 
 ### Pool de Base de Datos
 
@@ -365,7 +418,7 @@ mysql.createPool({
 El frontend usa el **Context API** de React con dos proveedores:
 
 **`AuthContext`**
-- Almacena: `{ user, token, isAdmin }`
+- Almacena: `{ user }` y expone `isAdmin()`, `isAreaUser()` (encargado), `isLider()`, `isConsultor()`
 - Funciones: `login(email, password)`, `logout()`
 - Persiste el token en `localStorage`
 
@@ -381,8 +434,10 @@ El frontend usa el **Context API** de React con dos proveedores:
 config.headers.Authorization = `Bearer ${token}`
 
 // Interceptor de response: maneja expiración
-if (status === 401 || status === 403) {
-  localStorage.removeItem('token')
+// Solo 401 (token inválido/expirado) cierra la sesión.
+// Un 403 es falta de permisos sobre un recurso y se muestra como mensaje.
+if (status === 401) {
+  localStorage.removeItem('sigepu_token')
   window.location.href = '/login'
 }
 ```
@@ -391,8 +446,9 @@ if (status === 401 || status === 403) {
 
 ```jsx
 // App.jsx
-<PrivateRoute>   → requiere estar autenticado
-<AdminRoute>     → requiere rol === 'admin'
+<PrivateRoute>      → requiere estar autenticado
+<AdminRoute>        → requiere rol === 'admin'
+<SeguimientoRoute>  → cualquier rol autenticado (el consultor en modo lectura)
 ```
 
 Si el usuario no cumple el requisito, es redirigido a `/login`.
@@ -411,7 +467,7 @@ Si el usuario no cumple el requisito, es redirigido a `/login`.
 | Reportes | `/reportes` | Exportar PDF / Excel |
 | Usuarios | `/usuarios` | Gestión de usuarios (admin) |
 | Periodos | `/periodos` | Períodos de seguimiento (admin) |
-| Solicitudes | `/solicitudes` | Seguimiento de solicitudes |
+| Solicitudes | `/solicitudes` | Registro, revisión y aprobación de solicitudes de cambio |
 
 ---
 
@@ -429,18 +485,30 @@ Si el usuario no cumple el requisito, es redirigido a `/login`.
 7. Expiración a las 24h → auto-logout
 ```
 
+### Roles
+
+| Rol (valor en BD) | Nombre en pantalla | Responsabilidad |
+|---|---|---|
+| `admin` | Administrador | Permisos generales; aprobación final de solicitudes de todas las áreas |
+| `consultor` | Consultor | Solo consulta información y estado de solicitudes |
+| `area_estrategica` | Encargado de Área | Registra solicitudes de cambio de las variables de su área |
+| `lider_area` | Líder de Área | Aprueba o rechaza las solicitudes de su área |
+
 ### Niveles de Acceso
 
-| Operación | Administrador | Consultor |
-|---|:---:|:---:|
-| Ver dashboard, estructura, reportes | ✓ | ✓ |
-| Ver indicadores, variables, metas | ✓ | ✓ |
-| Crear / editar / eliminar registros | ✓ | ✗ |
-| Activar plan | ✓ | ✗ |
-| Gestionar usuarios | ✓ | ✗ |
-| Gestionar períodos | ✓ | ✗ |
-| Recalcular indicadores | ✓ | ✗ |
-| Actualizar variables por lote | ✓ | ✗ |
+| Operación | Admin | Consultor | Encargado | Líder |
+|---|:---:|:---:|:---:|:---:|
+| Ver dashboard, estructura, reportes | ✓ | ✓ | ✓ | ✓ |
+| Ver indicadores, variables, metas | ✓ | ✓ | ✓ | ✓ |
+| Crear / editar / eliminar registros | ✓ | ✗ | ✗ | ✗ |
+| Activar plan | ✓ | ✗ | ✗ | ✗ |
+| Gestionar usuarios y asignar áreas | ✓ | ✗ | ✗ | ✗ |
+| Gestionar períodos | ✓ | ✗ | ✗ | ✗ |
+| Recalcular indicadores / actualizar variables por lote | ✓ | ✗ | ✗ | ✗ |
+| Ver solicitudes | Todas | Todas | Las de su área | Las de su área |
+| Registrar solicitud de cambio | ✗ | ✗ | ✓ (su área) | ✗ |
+| Aprobar / rechazar en etapa de líder | ✗ | ✗ | ✗ | ✓ (su área) |
+| Aprobación final / rechazo (aplica el valor) | ✓ | ✗ | ✗ | ✗ |
 
 ### Consideraciones de Seguridad
 
@@ -448,6 +516,8 @@ Si el usuario no cumple el requisito, es redirigido a `/login`.
 - El JWT no contiene información sensible más allá de rol e identificador.
 - CORS restringido al origen del frontend (`http://localhost:5173`).
 - Las rutas de administración aplican doble validación: token + rol.
+- Los documentos soporte se descargan por `GET /api/solicitudes/:id/adjuntos/:adjuntoId`, que verifica que el usuario pueda ver la solicitud. Los archivos se guardan con nombre aleatorio. *Pendiente:* `server/index.js` aún publica `/uploads` como estático; se recomienda retirarlo para que el único acceso sea la ruta autenticada.
+- El rol viaja en el JWT: si el administrador cambia el rol de un usuario, este debe volver a iniciar sesión para que aplique.
 
 ---
 
@@ -494,7 +564,37 @@ validateFormula(formula, nombresDeVariables)
 
 ---
 
-## 10. API REST — Referencia de Endpoints
+## 10. Flujo de Aprobación de Solicitudes de Cambio
+
+Ninguna variable reportada por un área cambia de valor hasta que la solicitud supera las dos etapas de aprobación.
+
+```
+ Encargado registra ──▶ pendiente_lider ──(líder aprueba)──▶ pendiente_admin ──(admin aprueba)──▶ aprobada_aplicada
+                              │                                    │                              (variable actualizada
+                              └─(líder rechaza)─▶ rechazada_lider  └─(admin rechaza)─▶ rechazada_admin  + indicadores recalculados)
+```
+
+### Etapas
+
+| Etapa | Quién | Validaciones del servidor |
+|---|---|---|
+| **Registro** | Encargado del área | Período activo y dentro de fechas · la variable pertenece al plan y tiene área · el usuario es el encargado de esa área · el área tiene un líder activo · no hay otra solicitud en trámite para la misma variable y período · al menos un documento soporte (máx. 10, 10 MB c/u) |
+| **Revisión del líder** | Líder del área | La solicitud está en `pendiente_lider` · el usuario es líder del área de la solicitud · observación obligatoria al rechazar |
+| **Aprobación final** | Administrador | La solicitud está en `pendiente_admin` y no se ha aplicado · la variable sigue activa · observación obligatoria al rechazar |
+
+Al aprobar, el administrador dispara en **una sola transacción**: cierre de la solicitud, actualización de `variables.valor_actual`, registro en `variable_historico`, recálculo de todos los indicadores del plan (con snapshot en `indicador_historico`) y registro en `solicitud_historial`.
+
+### Garantías
+
+- **Aplicación única:** la fila de la solicitud se bloquea (`SELECT … FOR UPDATE`) y el cierre es condicional (`WHERE estado = 'pendiente_admin' AND aplicada_en IS NULL`). Dos aprobaciones simultáneas producen una aplicación y un error 409.
+- **Rechazo sin efectos:** los estados `rechazada_lider` y `rechazada_admin` son finales y nunca modifican la variable.
+- **Visibilidad:** el líder solo ve las solicitudes de las áreas que lidera; para cualquier otra recibe 404, sin revelar que existe.
+- **Adjuntos consistentes:** si el registro falla, los archivos ya subidos se eliminan del disco.
+- **Trazabilidad:** `solicitud_historial` guarda usuario, rol, fecha, observación y detalle de cada acción. En la aprobación final se guarda además el valor real que tenía la variable justo antes de aplicarse (puede diferir del registrado al crear la solicitud si el administrador lo editó entretanto).
+
+---
+
+## 11. API REST — Referencia de Endpoints
 
 Todos los endpoints requieren header `Authorization: Bearer <JWT>` salvo `POST /api/auth/login`.
 
@@ -551,12 +651,59 @@ Todos los endpoints requieren header `Authorization: Bearer <JWT>` salvo `POST /
 | GET/POST | `/api/objetivos` | Admin/Sí | Objetivos generales y específicos |
 | GET/POST | `/api/metas` | Admin/Sí | Metas |
 | GET/POST | `/api/usuarios` | Admin | Gestión de usuarios |
-| GET | `/api/periodos` | Admin | Períodos de seguimiento |
-| GET | `/api/solicitudes` | Sí | Solicitudes de seguimiento |
+| GET | `/api/usuarios/mis-areas` | Sí | Áreas asignadas al usuario actual (con `rol_area`) |
+| GET | `/api/periodos` | Sí | Períodos de seguimiento (gestión: Admin) |
+
+### Solicitudes de cambio
+| Método | Ruta | Rol | Descripción |
+|---|---|---|---|
+| GET | `/api/solicitudes` | Todos | Listar según visibilidad del rol (filtros: `plan_id`, `periodo_id`, `estado`, `area_id`) |
+| GET | `/api/solicitudes/:id` | Todos | Detalle con `adjuntos` e `historial` |
+| GET | `/api/solicitudes/:id/adjuntos/:adjuntoId` | Todos | Descargar documento soporte |
+| POST | `/api/solicitudes` | Encargado | Registrar (multipart: `periodo_id`, `variable_id`, `valor_propuesto`, `justificacion`, `documentos[]`) |
+| PUT | `/api/solicitudes/:id/lider/aprobar` | Líder | Aprobar y enviar al administrador (`observacion` opcional) |
+| PUT | `/api/solicitudes/:id/lider/rechazar` | Líder | Rechazar (`observacion` requerida) |
+| PUT | `/api/solicitudes/:id/aprobar` | Admin | Aprobación final y aplicación del valor |
+| PUT | `/api/solicitudes/:id/rechazar` | Admin | Rechazo final (`observacion` requerida) |
+
+**Códigos de respuesta:** `400` datos inválidos o archivo no permitido · `401` token inválido · `403` rol sin permiso · `404` no existe o no es visible para el usuario · `409` la solicitud no está en el estado requerido, ya fue aplicada, ya hay otra en trámite o el área no tiene líder.
 
 ---
 
-## 11. Metodología de Desarrollo
+## 12. Base de Datos: Instalación y Migraciones
+
+### Instalación nueva
+
+El archivo `base_de_datos/sigepu_completo.sql` contiene la estructura final completa y los datos de ejemplo. Basta con:
+
+```bash
+mysql -u root -p --default-character-set=utf8mb4 < base_de_datos/sigepu_completo.sql
+```
+
+> Use siempre `--default-character-set=utf8mb4` (o un cliente configurado en UTF-8). Si el cliente usa otra codificación (p. ej. cp850 en la consola de Windows) los acentos se guardan dañados (`Investigaci├│n`).
+
+El script **no borra nada**: si la base ya tiene tablas, se detiene en el primer `CREATE TABLE`.
+
+### Actualizar una instalación existente
+
+Ejecute, en orden, solo las migraciones que falten:
+
+| Versión | Archivo | Cambios |
+|---|---|---|
+| 1.0 | `database.sql` | Esquema base |
+| 1.1 | `migration.sql` | `planes.vigente`; variables con alcance de plan |
+| 2.0 | `migration_seguimiento.sql` | Rol encargado, períodos, `usuario_area`, solicitudes |
+| 3.0 | `migration_flujo_aprobacion.sql` | Rol líder, flujo de dos etapas, adjuntos múltiples, historial |
+
+### Respaldo con datos reales
+
+```bash
+mysqldump -u root -p --default-character-set=utf8mb4 --routines sigepu > respaldo_sigepu.sql
+```
+
+---
+
+## 13. Metodología de Desarrollo
 
 ### Enfoque General
 
@@ -582,14 +729,17 @@ Las entidades no se eliminan físicamente. Se usa el campo `activo = false` (o `
 La activación de un plan desactiva automáticamente todos los demás, garantizando un único punto de referencia activo en el sistema.
 
 **Auditoría obligatoria**
-Todo cambio en variables e indicadores genera un registro histórico con timestamp, usuario y valores anteriores/nuevos.
+Todo cambio en variables e indicadores genera un registro histórico con timestamp, usuario y valores anteriores/nuevos. Cada acción sobre una solicitud de cambio queda en `solicitud_historial`.
+
+**Máquina de estados en el servidor**
+Las transiciones de las solicitudes se validan en el backend dentro de transacciones; el frontend solo muestra los botones que corresponden al rol y al estado.
 
 **Validación en doble capa**
 Los datos se validan tanto en el frontend (UX inmediata) como en el backend (integridad garantizada), nunca solo en uno.
 
 ---
 
-## 12. Decisiones de Diseño
+## 14. Decisiones de Diseño
 
 ### ¿Por qué React + Vite sobre un framework completo (Next.js)?
 
@@ -607,9 +757,26 @@ mathjs provee evaluación segura de expresiones matemáticas con soporte de scop
 
 Las variables son recursos compartidos dentro del plan para evitar duplicación. Un cambio en una variable puede afectar múltiples indicadores, y el sistema recalcula todos automáticamente.
 
+### ¿Por qué un flujo de dos etapas en lugar de aprobación directa?
+
+Separa responsabilidades: el líder valida la pertinencia técnica dentro de su área y el administrador garantiza la consistencia global del plan. El rol `area_estrategica` se conservó como "Encargado" para no romper datos existentes.
+
+### ¿Por qué `area_id` se guarda en la solicitud?
+
+Si una variable se reasigna a otra área después de creada la solicitud, la solicitud sigue en la bandeja del líder que debía revisarla y el historial refleja el área original.
+
 ### ¿Por qué PDFKit y ExcelJS en el backend?
 
 La generación de archivos en el servidor garantiza consistencia del formato independientemente del navegador del cliente, y permite incrustar datos sensibles sin exponerlos al frontend.
+
+---
+
+## 15. Historial de Versiones
+
+| Versión | Fecha | Cambios |
+|---|---|---|
+| 1.0 | Febrero 2026 | Versión inicial: estructura del plan, indicadores, variables, reportes, roles admin/consultor |
+| 2.0 | Noviembre 2026 | Roles Encargado y Líder de área; flujo jerárquico de solicitudes de cambio; adjuntos múltiples; historial de solicitudes; script único de base de datos |
 
 ---
 

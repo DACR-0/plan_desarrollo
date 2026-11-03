@@ -12,13 +12,14 @@ api.interceptors.request.use(config => {
   return config;
 });
 
-// Interceptor: redirige al login si el token expira
+// Interceptor: redirige al login si el token expira (401).
+// Un 403 es falta de permisos sobre un recurso y no debe cerrar la sesión.
 // No redirige si el error viene del propio endpoint de login
 api.interceptors.response.use(
   r => r,
   err => {
     const isLoginRoute = err.config?.url?.includes('/auth/login');
-    if (!isLoginRoute && (err.response?.status === 401 || err.response?.status === 403)) {
+    if (!isLoginRoute && err.response?.status === 401) {
       localStorage.removeItem('sigepu_token');
       window.location.href = '/login';
     }

@@ -11,7 +11,7 @@ function verifyToken(req, res, next) {
     req.user = jwt.verify(token, process.env.JWT_SECRET);
     next();
   } catch {
-    return res.status(403).json({ success: false, message: 'Token inválido o expirado' });
+    return res.status(401).json({ success: false, message: 'Token inválido o expirado' });
   }
 }
 

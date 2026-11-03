@@ -35,11 +35,12 @@ export function AuthProvider({ children }) {
   };
 
   const isAdmin     = () => user?.rol === 'admin';
-  const isAreaUser  = () => user?.rol === 'area_estrategica';
+  const isAreaUser  = () => user?.rol === 'area_estrategica';   // Encargado del área
+  const isLider     = () => user?.rol === 'lider_area';
   const isConsultor = () => user?.rol === 'consultor';
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, isAdmin, isAreaUser, isConsultor }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, isAdmin, isAreaUser, isLider, isConsultor }}>
       {children}
     </AuthContext.Provider>
   );

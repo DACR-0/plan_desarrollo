@@ -1,11 +1,52 @@
 const bcrypt = require('bcryptjs');
 const db     = require('../config/db');
 
+/** Rol del usuario dentro del área según su rol general (null = no se asigna a áreas) */
+const ROL_AREA = { area_estrategica: 'encargado', lider_area: 'lider' };
+
+/**
+ * Reemplaza las áreas asignadas al usuario. Cada área admite un solo
+ * encargado y un solo líder; si otra persona ya ocupa el cargo se lanza un error 409.
+ */
+const asignarAreas = async (conn, usuarioId, rol, activo, areaIds) => {
+  await conn.query('DELETE FROM usuario_area WHERE usuario_id = ?', [usuarioId]);
+
+  const rolArea = ROL_AREA[rol];
+  // Usuarios inactivos o sin rol de área no conservan asignaciones (el cargo queda libre)
+  if (!rolArea || activo === false || !Array.isArray(areaIds) || !areaIds.length) return;
+
+  const [ocupadas] = await conn.query(
+    `SELECT ae.nombre AS area, u.nombre AS usuario
+     FROM usuario_area ua
+     JOIN areas_estrategicas ae ON ae.id = ua.area_id
+     JOIN usuarios u            ON u.id  = ua.usuario_id
+     WHERE ua.area_id IN (?) AND ua.rol_area = ? AND ua.usuario_id <> ?`,
+    [areaIds, rolArea, usuarioId]
+  );
+  if (ocupadas.length) {
+    const cargo = rolArea === 'lider' ? 'líder' : 'encargado';
+    const err = new Error(
+      `Ya hay un ${cargo} asignado en: ` +
+      ocupadas.map(o => `${o.area} (${o.usuario})`).join(', ')
+    );
+    err.status = 409;
+    throw err;
+  }
+
+  for (const areaId of areaIds) {
+    await conn.query(
+      'INSERT INTO usuario_area (usuario_id, area_id, rol_area) VALUES (?,?,?)',
+      [usuarioId, areaId, rolArea]
+    );
+  }
+};
+
 const getAll = async (req, res) => {
   try {
     const [rows] = await db.query(
       `SELECT u.id, u.nombre, u.email, u.rol, u.activo, u.ultimo_acceso, u.created_at,
               GROUP_CONCAT(ua.area_id ORDER BY ua.area_id SEPARATOR ',')  AS areas_ids,
+              GROUP_CONCAT(ua.rol_area ORDER BY ua.area_id SEPARATOR ',') AS areas_roles,
               GROUP_CONCAT(ae.nombre  ORDER BY ua.area_id SEPARATOR '||') AS areas_nombres
        FROM usuarios u
        LEFT JOIN usuario_area ua       ON ua.usuario_id = u.id
@@ -18,11 +59,13 @@ const getAll = async (req, res) => {
       areas: u.areas_ids
         ? u.areas_ids.split(',').map((id, i) => ({
             id: parseInt(id),
-            nombre: (u.areas_nombres || '').split('||')[i] || ''
+            nombre: (u.areas_nombres || '').split('||')[i] || '',
+            rol_area: (u.areas_roles || '').split(',')[i] || null,
           }))
         : [],
       areas_ids:     undefined,
       areas_nombres: undefined,
+      areas_roles:   undefined,
     }));
     res.json({ success: true, data });
   } catch (err) {
@@ -36,6 +79,7 @@ const getById = async (req, res) => {
     const [rows] = await db.query(
       `SELECT u.id, u.nombre, u.email, u.rol, u.activo, u.ultimo_acceso, u.created_at,
               GROUP_CONCAT(ua.area_id ORDER BY ua.area_id SEPARATOR ',')  AS areas_ids,
+              GROUP_CONCAT(ua.rol_area ORDER BY ua.area_id SEPARATOR ',') AS areas_roles,
               GROUP_CONCAT(ae.nombre  ORDER BY ua.area_id SEPARATOR '||') AS areas_nombres
        FROM usuarios u
        LEFT JOIN usuario_area ua       ON ua.usuario_id = u.id
@@ -51,11 +95,13 @@ const getById = async (req, res) => {
       areas: u.areas_ids
         ? u.areas_ids.split(',').map((id, i) => ({
             id: parseInt(id),
-            nombre: (u.areas_nombres || '').split('||')[i] || ''
+            nombre: (u.areas_nombres || '').split('||')[i] || '',
+            rol_area: (u.areas_roles || '').split(',')[i] || null,
           }))
         : [],
       areas_ids:     undefined,
       areas_nombres: undefined,
+      areas_roles:   undefined,
     };
     res.json({ success: true, data });
   } catch (err) {
@@ -81,19 +127,13 @@ const create = async (req, res) => {
     );
     const userId = r.insertId;
 
-    if (rol === 'area_estrategica' && Array.isArray(area_ids) && area_ids.length) {
-      for (const areaId of area_ids) {
-        await conn.query(
-          'INSERT IGNORE INTO usuario_area (usuario_id, area_id) VALUES (?,?)',
-          [userId, areaId]
-        );
-      }
-    }
+    await asignarAreas(conn, userId, rol, true, area_ids);
 
     await conn.commit();
     res.status(201).json({ success: true, message: 'Usuario creado', id: userId });
   } catch (err) {
     await conn.rollback();
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message });
     console.error(err);
     res.status(500).json({ success: false, message: 'Error interno' });
   } finally {
@@ -121,24 +161,13 @@ const update = async (req, res) => {
       );
     }
 
-    // Re-asignar áreas si el rol es area_estrategica
-    if (rol === 'area_estrategica') {
-      await conn.query('DELETE FROM usuario_area WHERE usuario_id = ?', [req.params.id]);
-      for (const areaId of area_ids) {
-        await conn.query(
-          'INSERT IGNORE INTO usuario_area (usuario_id, area_id) VALUES (?,?)',
-          [req.params.id, areaId]
-        );
-      }
-    } else {
-      // Si cambia a otro rol, eliminar asignaciones de área
-      await conn.query('DELETE FROM usuario_area WHERE usuario_id = ?', [req.params.id]);
-    }
+    await asignarAreas(conn, req.params.id, rol, activo, area_ids);
 
     await conn.commit();
     res.json({ success: true, message: 'Usuario actualizado' });
   } catch (err) {
     await conn.rollback();
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message });
     console.error(err);
     res.status(500).json({ success: false, message: 'Error interno' });
   } finally {
@@ -151,17 +180,19 @@ const remove = async (req, res) => {
     if (parseInt(req.params.id) === req.user.id)
       return res.status(400).json({ success: false, message: 'No puedes eliminar tu propio usuario' });
     await db.query('UPDATE usuarios SET activo = FALSE WHERE id = ?', [req.params.id]);
+    // Libera el cargo de encargado/líder para que pueda asignarse a otra persona
+    await db.query('DELETE FROM usuario_area WHERE usuario_id = ?', [req.params.id]);
     res.json({ success: true, message: 'Usuario desactivado' });
   } catch (err) {
     res.status(500).json({ success: false, message: 'Error interno' });
   }
 };
 
-/** Devuelve las áreas asignadas al usuario autenticado (para area_estrategica) */
+/** Devuelve las áreas asignadas al usuario autenticado (encargado o líder) */
 const getMisAreas = async (req, res) => {
   try {
     const [rows] = await db.query(
-      `SELECT ae.id, ae.nombre, ae.codigo, ae.plan_id
+      `SELECT ae.id, ae.nombre, ae.codigo, ae.plan_id, ua.rol_area
        FROM usuario_area ua
        JOIN areas_estrategicas ae ON ae.id = ua.area_id
        WHERE ua.usuario_id = ?`,

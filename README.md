@@ -21,9 +21,13 @@ Antes de comenzar, asegúrate de tener instalado:
 
 ```
 planes/
-├── database.sql              ← Script SQL completo (schema + datos de ejemplo)
-├── migration.sql             ← Migración adicional
-├── migration_seguimiento.sql ← Migración de seguimiento
+├── base_de_datos/
+│   └── sigepu_completo.sql   ← Script ÚNICO: estructura final + datos de ejemplo
+├── database.sql              ← Esquema v1.0 (histórico)
+├── migration.sql             ← Migración v1.1
+├── migration_seguimiento.sql ← Migración v2.0: seguimiento por áreas
+├── migration_flujo_aprobacion.sql ← Migración v3.0: flujo Encargado → Líder → Admin
+├── docs/                     ← Arquitectura y manual de usuario
 ├── server/                   ← Backend Node.js + Express
 │   ├── config/               ← Configuración de base de datos
 │   ├── controllers/          ← Lógica de negocio
@@ -59,20 +63,23 @@ cd plan_desarrollo
 
 ### Paso 2 – Configurar la base de datos
 
-1. Abre tu cliente MySQL (terminal, MySQL Workbench, etc.) y ejecuta el script principal:
+**Instalación nueva:** ejecuta el script único, que ya incluye todas las migraciones:
 
 ```bash
-mysql -u root -p < database.sql
+mysql -u root -p --default-character-set=utf8mb4 < base_de_datos/sigepu_completo.sql
 ```
 
-2. Si necesitas las migraciones adicionales, ejecuta en orden:
+Esto crea la base de datos `sigepu` con todas las tablas, índices, la vista y los datos de ejemplo. Usa `--default-character-set=utf8mb4` para que los acentos se guarden bien (sobre todo en la consola de Windows). El script no borra nada: si `sigepu` ya tiene tablas, se detiene.
+
+**Actualizar una base existente:** ejecuta en orden solo las migraciones que te falten:
 
 ```bash
-mysql -u root -p sigepu < migration.sql
-mysql -u root -p sigepu < migration_seguimiento.sql
+mysql -u root -p --default-character-set=utf8mb4 sigepu < migration.sql
+mysql -u root -p --default-character-set=utf8mb4 sigepu < migration_seguimiento.sql
+mysql -u root -p --default-character-set=utf8mb4 sigepu < migration_flujo_aprobacion.sql
 ```
 
-Esto crea la base de datos `sigepu` con todas las tablas e índices necesarios.
+Detalle de cada versión en [docs/arquitectura_y_metodologia.md](docs/arquitectura_y_metodologia.md#12-base-de-datos-instalación-y-migraciones).
 
 **Usuarios de prueba incluidos** (contraseña: `Admin123!`):
 
@@ -80,6 +87,18 @@ Esto crea la base de datos `sigepu` con todas las tablas e índices necesarios.
 |-------|-----|
 | admin@universidad.edu | Administrador |
 | m.lopez@universidad.edu | Consultor |
+| a.docencia@universidad.edu | Encargado – Docencia (AE1) |
+| l.investigacion@universidad.edu | Encargado – Investigación (AE2) |
+| p.lider.docencia@universidad.edu | Líder – Docencia (AE1) |
+| s.lider.investigacion@universidad.edu | Líder – Investigación (AE2) |
+
+#### Flujo de solicitudes de cambio de variables
+
+1. El **encargado** del área registra la solicitud (nuevo valor, justificación y uno o varios documentos soporte) → *Pendiente de aprobación del líder*.
+2. El **líder** del área la aprueba (→ *Pendiente de aprobación del administrador*) o la rechaza (→ *Rechazada por el líder*), con observaciones.
+3. El **administrador** la aprueba (→ *Aprobada y aplicada*: se actualiza la variable y se recalculan los indicadores) o la rechaza (→ *Rechazada por el administrador*).
+
+Cada área admite un solo encargado y un solo líder (se asignan en **Usuarios**). Todas las acciones quedan en el historial de la solicitud.
 
 ---
 

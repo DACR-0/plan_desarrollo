@@ -34,11 +34,12 @@ function AdminRoute({ children }) {
   return children;
 }
 
+// Solicitudes: todos los roles (el consultor solo en modo lectura)
 function SeguimientoRoute({ children }) {
-  const { user, loading, isAdmin, isAreaUser } = useAuth();
+  const { user, loading, isAdmin, isAreaUser, isLider, isConsultor } = useAuth();
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
-  if (!isAdmin() && !isAreaUser()) return <Navigate to="/" replace />;
+  if (!isAdmin() && !isAreaUser() && !isLider() && !isConsultor()) return <Navigate to="/" replace />;
   return children;
 }
 

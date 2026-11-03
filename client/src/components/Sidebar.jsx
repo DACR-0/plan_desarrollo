@@ -10,11 +10,12 @@ import { usePlan } from '../context/PlanContext';
 const ROL_LABELS = {
   admin: 'Administrador',
   consultor: 'Consultor',
-  area_estrategica: 'Área Estratégica',
+  area_estrategica: 'Encargado de Área',
+  lider_area: 'Líder de Área',
 };
 
 export default function Sidebar() {
-  const { user, logout, isAdmin, isAreaUser } = useAuth();
+  const { user, logout, isAdmin } = useAuth();
   const { activePlan } = usePlan();
 
   const navLink = (to, Icon, label) => (
@@ -67,15 +68,11 @@ export default function Sidebar() {
         {navLink('/variables',   Variable,         'Variables')}
         {navLink('/reportes',    FileText,         'Reportes')}
 
-        {(isAdmin() || isAreaUser()) && (
-          <>
-            <div className="pt-3 pb-1 px-3">
-              <span className="text-primary-400 text-xs font-semibold uppercase tracking-wider">Seguimiento</span>
-            </div>
-            {navLink('/solicitudes', ClipboardList, 'Solicitudes de Cambio')}
-            {isAdmin() && navLink('/periodos', CalendarClock, 'Períodos')}
-          </>
-        )}
+        <div className="pt-3 pb-1 px-3">
+          <span className="text-primary-400 text-xs font-semibold uppercase tracking-wider">Seguimiento</span>
+        </div>
+        {navLink('/solicitudes', ClipboardList, 'Solicitudes de Cambio')}
+        {isAdmin() && navLink('/periodos', CalendarClock, 'Períodos')}
 
         {isAdmin() && (
           <>
