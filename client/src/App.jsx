@@ -14,6 +14,8 @@ import Reportes     from './pages/Reportes';
 import Usuarios     from './pages/Usuarios';
 import Periodos     from './pages/Periodos';
 import Solicitudes  from './pages/Solicitudes';
+import InformesFinales from './pages/InformesFinales';
+import Notificaciones  from './pages/Notificaciones';
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth();
@@ -58,6 +60,8 @@ export default function App() {
           <Route path="metas"       element={<Metas />} />
           <Route path="variables"   element={<Variables />} />
           <Route path="reportes"    element={<Reportes />} />
+          <Route path="informe-final" element={<InformesFinales />} />
+          <Route path="notificaciones" element={<Notificaciones />} />
           <Route path="solicitudes" element={<SeguimientoRoute><Solicitudes /></SeguimientoRoute>} />
           <Route path="periodos"    element={<AdminRoute><Periodos /></AdminRoute>} />
           <Route path="usuarios"    element={<AdminRoute><Usuarios /></AdminRoute>} />

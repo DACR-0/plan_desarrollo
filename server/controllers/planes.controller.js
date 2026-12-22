@@ -1,5 +1,24 @@
 const db = require('../config/db');
 
+/**
+ * Tipos de plan. Ambos pueden estar vigentes en paralelo (uno por tipo):
+ *   desarrollo  Plan de Desarrollo: 4 años, seguimiento semestral.
+ *   accion      Plan de Acción: 1 año.
+ * Cada plan tiene su propia estructura, indicadores, variables y períodos.
+ */
+const TIPOS = ['desarrollo', 'accion'];
+const NOMBRE_TIPO = { desarrollo: 'Plan de Desarrollo', accion: 'Plan de Acción' };
+
+const validarDatos = ({ nombre, anio_inicio, anio_fin, tipo }) => {
+  if (!nombre?.trim() || !anio_inicio || !anio_fin)
+    return 'Campos requeridos: nombre, anio_inicio, anio_fin';
+  if (tipo !== undefined && !TIPOS.includes(tipo))
+    return 'Tipo de plan no válido';
+  if (parseInt(anio_fin, 10) < parseInt(anio_inicio, 10))
+    return 'El año de fin no puede ser anterior al año de inicio';
+  return null;
+};
+
 const getAll = async (req, res) => {
   try {
     const [rows] = await db.query(
@@ -9,7 +28,7 @@ const getAll = async (req, res) => {
        FROM planes p
        LEFT JOIN usuarios u ON u.id = p.created_by
        WHERE p.activo = TRUE
-       ORDER BY p.vigente DESC, p.created_at DESC`
+       ORDER BY p.vigente DESC, FIELD(p.tipo, 'desarrollo', 'accion'), p.created_at DESC`
     );
     res.json({ success: true, data: rows });
   } catch (err) {
@@ -35,13 +54,13 @@ const getById = async (req, res) => {
 
 const create = async (req, res) => {
   try {
-    const { nombre, descripcion, anio_inicio, anio_fin } = req.body;
-    if (!nombre || !anio_inicio || !anio_fin)
-      return res.status(400).json({ success: false, message: 'Campos requeridos: nombre, anio_inicio, anio_fin' });
+    const { nombre, descripcion, anio_inicio, anio_fin, tipo = 'desarrollo' } = req.body;
+    const error = validarDatos({ nombre, anio_inicio, anio_fin, tipo });
+    if (error) return res.status(400).json({ success: false, message: error });
 
     const [r] = await db.query(
-      'INSERT INTO planes (nombre,descripcion,anio_inicio,anio_fin,vigente,created_by) VALUES (?,?,?,?,FALSE,?)',
-      [nombre, descripcion, anio_inicio, anio_fin, req.user.id]
+      'INSERT INTO planes (nombre,descripcion,tipo,anio_inicio,anio_fin,vigente,created_by) VALUES (?,?,?,?,?,FALSE,?)',
+      [nombre.trim(), descripcion, tipo, anio_inicio, anio_fin, req.user.id]
     );
     res.status(201).json({ success: true, message: 'Plan creado', id: r.insertId });
   } catch (err) {
@@ -51,10 +70,24 @@ const create = async (req, res) => {
 
 const update = async (req, res) => {
   try {
-    const { nombre, descripcion, anio_inicio, anio_fin, activo } = req.body;
+    const { nombre, descripcion, anio_inicio, anio_fin, tipo } = req.body;
+    const error = validarDatos({ nombre, anio_inicio, anio_fin, tipo });
+    if (error) return res.status(400).json({ success: false, message: error });
+
+    const [rows] = await db.query('SELECT * FROM planes WHERE id = ?', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
+    const plan = rows[0];
+
+    // Cambiar el tipo de un plan vigente dejaría dos planes vigentes del mismo tipo
+    if (tipo && tipo !== plan.tipo && plan.vigente)
+      return res.status(400).json({
+        success: false,
+        message: 'No se puede cambiar el tipo de un plan vigente. Marca otro plan como vigente primero.',
+      });
+
     await db.query(
-      'UPDATE planes SET nombre=?,descripcion=?,anio_inicio=?,anio_fin=?,activo=? WHERE id=?',
-      [nombre, descripcion, anio_inicio, anio_fin, activo, req.params.id]
+      'UPDATE planes SET nombre=?,descripcion=?,tipo=?,anio_inicio=?,anio_fin=? WHERE id=?',
+      [nombre.trim(), descripcion, tipo || plan.tipo, anio_inicio, anio_fin, req.params.id]
     );
     res.json({ success: true, message: 'Plan actualizado' });
   } catch (err) {
@@ -66,7 +99,7 @@ const remove = async (req, res) => {
   try {
     const [rows] = await db.query('SELECT vigente FROM planes WHERE id = ?', [req.params.id]);
     if (rows[0]?.vigente)
-      return res.status(400).json({ success: false, message: 'No se puede eliminar el plan activo. Activa otro plan primero.' });
+      return res.status(400).json({ success: false, message: 'No se puede eliminar un plan vigente. Marca otro plan del mismo tipo como vigente primero.' });
     await db.query('UPDATE planes SET activo = FALSE WHERE id = ?', [req.params.id]);
     res.json({ success: true, message: 'Plan desactivado' });
   } catch (err) {
@@ -74,21 +107,25 @@ const remove = async (req, res) => {
   }
 };
 
-/** Marca un plan como vigente y desactiva todos los demás */
+/**
+ * Marca un plan como vigente. Solo deja de estar vigente el plan anterior
+ * del MISMO tipo: el Plan de Desarrollo y el Plan de Acción conviven.
+ */
 const activar = async (req, res) => {
   const conn = await db.getConnection();
   try {
-    await conn.beginTransaction();
-    await conn.query('UPDATE planes SET vigente = FALSE WHERE activo = TRUE');
-    const [r] = await conn.query(
-      'UPDATE planes SET vigente = TRUE WHERE id = ? AND activo = TRUE', [req.params.id]
+    const [rows] = await conn.query(
+      'SELECT id, tipo, nombre FROM planes WHERE id = ? AND activo = TRUE', [req.params.id]
     );
-    if (r.affectedRows === 0) {
-      await conn.rollback();
+    if (!rows.length)
       return res.status(404).json({ success: false, message: 'Plan no encontrado o inactivo' });
-    }
+    const plan = rows[0];
+
+    await conn.beginTransaction();
+    await conn.query('UPDATE planes SET vigente = FALSE WHERE tipo = ? AND id <> ?', [plan.tipo, plan.id]);
+    await conn.query('UPDATE planes SET vigente = TRUE WHERE id = ?', [plan.id]);
     await conn.commit();
-    res.json({ success: true, message: 'Plan activado exitosamente' });
+    res.json({ success: true, message: `"${plan.nombre}" es ahora el ${NOMBRE_TIPO[plan.tipo]} vigente` });
   } catch (err) {
     await conn.rollback();
     console.error(err);

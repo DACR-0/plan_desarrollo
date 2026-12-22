@@ -1,4 +1,20 @@
 const db = require('../config/db');
+const notificador = require('../utils/notificador');
+
+/**
+ * Valida el rango de fechas de un período.
+ * El administrador puede definir libremente la duración (días o semanas);
+ * solo se exige que las fechas sean válidas y que el cierre no sea anterior al inicio.
+ */
+const validarFechas = (fecha_inicio, fecha_cierre) => {
+  const inicio = new Date(fecha_inicio);
+  const cierre = new Date(fecha_cierre);
+  if (isNaN(inicio) || isNaN(cierre))
+    return 'Las fechas indicadas no son válidas';
+  if (cierre < inicio)
+    return 'La fecha de cierre no puede ser anterior a la fecha de inicio';
+  return null;
+};
 
 /** Lista todos los períodos de un plan */
 const getAll = async (req, res) => {
@@ -58,15 +74,9 @@ const create = async (req, res) => {
     if (!plan_id || !nombre || !fecha_inicio || !fecha_cierre)
       return res.status(400).json({ success: false, message: 'plan_id, nombre, fecha_inicio y fecha_cierre son requeridos' });
 
-    // Validar duración: 14-21 días
-    const inicio = new Date(fecha_inicio);
-    const cierre = new Date(fecha_cierre);
-    const dias   = Math.round((cierre - inicio) / (1000 * 60 * 60 * 24));
-    if (dias < 14 || dias > 21)
-      return res.status(400).json({
-        success: false,
-        message: `La duración del período debe ser entre 14 y 21 días (${dias} días indicados)`
-      });
+    const errorFechas = validarFechas(fecha_inicio, fecha_cierre);
+    if (errorFechas)
+      return res.status(400).json({ success: false, message: errorFechas });
 
     const [r] = await db.query(
       `INSERT INTO periodos_seguimiento (plan_id, nombre, fecha_inicio, fecha_cierre, estado, creado_por)
@@ -92,14 +102,12 @@ const update = async (req, res) => {
     if (periodo.estado !== 'programado')
       return res.status(400).json({ success: false, message: 'Solo se pueden editar períodos en estado Programado' });
 
-    const inicio = new Date(fecha_inicio);
-    const cierre = new Date(fecha_cierre);
-    const dias   = Math.round((cierre - inicio) / (1000 * 60 * 60 * 24));
-    if (dias < 14 || dias > 21)
-      return res.status(400).json({
-        success: false,
-        message: `La duración debe ser entre 14 y 21 días (${dias} días indicados)`
-      });
+    if (!nombre || !fecha_inicio || !fecha_cierre)
+      return res.status(400).json({ success: false, message: 'nombre, fecha_inicio y fecha_cierre son requeridos' });
+
+    const errorFechas = validarFechas(fecha_inicio, fecha_cierre);
+    if (errorFechas)
+      return res.status(400).json({ success: false, message: errorFechas });
 
     await db.query(
       'UPDATE periodos_seguimiento SET nombre=?, fecha_inicio=?, fecha_cierre=? WHERE id=?',
@@ -139,7 +147,25 @@ const activar = async (req, res) => {
       [req.params.id]
     );
     await conn.commit();
-    res.json({ success: true, message: 'Período activado' });
+
+    // Notifica a todos los usuarios (en la app y por correo), salvo que el admin lo desactive
+    let aviso = '';
+    if (req.body?.notificar !== false) {
+      const fecha = d => new Date(d).toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric' });
+      const [[plan]] = await db.query('SELECT nombre FROM planes WHERE id = ?', [periodo.plan_id]);
+      const n = await notificador.notificarSeguro({
+        tipo:      notificador.TIPOS.PERIODO_ABIERTO,
+        titulo:    `Período de seguimiento abierto: ${periodo.nombre} (${plan?.nombre || 'plan'})`,
+        mensaje:   `Se abrió el período de seguimiento "${periodo.nombre}" del plan "${plan?.nombre || ''}", vigente del ` +
+                   `${fecha(periodo.fecha_inicio)} al ${fecha(periodo.fecha_cierre)}.\n\n` +
+                   'Los encargados de área ya pueden registrar sus solicitudes de cambio en el aplicativo.',
+        enlace:    '/solicitudes',
+        planId:    periodo.plan_id,
+        creadoPor: req.user.id,
+      });
+      if (n) aviso = ` y se notificó a ${n.destinatarios} usuario(s)`;
+    }
+    res.json({ success: true, message: `Período activado${aviso}` });
   } catch (err) {
     await conn.rollback();
     console.error(err);

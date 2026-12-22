@@ -1,6 +1,36 @@
 const db = require('../config/db');
 const { evaluateFormula, calculateCompliance, validateFormula } = require('../utils/formulaEngine');
 
+/**
+ * Comprueba que la fórmula solo use variables del MISMO plan al que pertenece la meta,
+ * para que los indicadores del Plan de Desarrollo y del Plan de Acción no se mezclen.
+ * Devuelve un mensaje de error o null.
+ */
+const validarFormulaEnPlan = async (formula, planId) => {
+  const [vars] = await db.query(
+    'SELECT nombre FROM variables WHERE plan_id = ? AND activo = TRUE', [planId]
+  );
+  const r = validateFormula(formula, vars.map(v => v.nombre));
+  if (r.valid) return null;
+  const simbolo = /Undefined symbol (\S+)/.exec(r.error || '');
+  return simbolo
+    ? `La variable "${simbolo[1]}" no existe en este plan. Las fórmulas solo pueden usar variables del plan al que pertenece el indicador.`
+    : `Fórmula no válida: ${r.error}`;
+};
+
+/** plan_id al que pertenece una meta (por jerarquía) */
+const planDeMeta = async metaId => {
+  const [rows] = await db.query(
+    `SELECT ae.plan_id
+     FROM metas m
+     JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+     JOIN objetivos_generales   og ON og.id = oe.objetivo_general_id
+     JOIN areas_estrategicas    ae ON ae.id = og.area_id
+     WHERE m.id = ?`, [metaId]
+  );
+  return rows[0]?.plan_id ?? null;
+};
+
 const getAll = async (req, res) => {
   try {
     const { meta_id, plan_id } = req.query;
@@ -61,6 +91,11 @@ const create = async (req, res) => {
     if (!meta_id || !nombre || !formula || valor_meta === undefined)
       return res.status(400).json({ success: false, message: 'meta_id, nombre, formula y valor_meta requeridos' });
 
+    const planId = await planDeMeta(meta_id);
+    if (!planId) return res.status(404).json({ success: false, message: 'Meta no encontrada' });
+    const errorFormula = await validarFormulaEnPlan(formula, planId);
+    if (errorFormula) return res.status(400).json({ success: false, message: errorFormula });
+
     const [r] = await db.query(
       `INSERT INTO indicadores (meta_id,nombre,descripcion,formula,unidad_medida,linea_base,valor_meta,periodo_calculo)
        VALUES (?,?,?,?,?,?,?,?)`,
@@ -76,6 +111,14 @@ const update = async (req, res) => {
   try {
     const { nombre, descripcion, formula, unidad_medida, linea_base,
             valor_meta, periodo_calculo, activo } = req.body;
+
+    const [actual] = await db.query('SELECT meta_id FROM indicadores WHERE id = ?', [req.params.id]);
+    if (!actual.length) return res.status(404).json({ success: false, message: 'Indicador no encontrado' });
+    if (formula !== undefined) {
+      const errorFormula = await validarFormulaEnPlan(formula, await planDeMeta(actual[0].meta_id));
+      if (errorFormula) return res.status(400).json({ success: false, message: errorFormula });
+    }
+
     await db.query(
       `UPDATE indicadores SET nombre=?,descripcion=?,formula=?,unidad_medida=?,
                               linea_base=?,valor_meta=?,periodo_calculo=?,activo=? WHERE id=?`,

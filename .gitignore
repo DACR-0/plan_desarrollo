@@ -17,6 +17,10 @@ build/
 # Archivos subidos por usuarios
 server/uploads/*
 !server/uploads/.gitkeep
+server/storage/
+
+# Insumos del proceso anterior (datos institucionales, no se versionan)
+docs/preceso anterior/
 
 # Logs
 *.log

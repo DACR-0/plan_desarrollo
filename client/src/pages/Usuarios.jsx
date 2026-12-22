@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
 import { useAuth } from '../context/AuthContext';
 import { usePlan } from '../context/PlanContext';
+import { TIPO_PLAN, tipoDe } from '../utils/planes';
 
 const ROL_LABELS = {
   admin:            { label: 'Admin',        color: 'badge-blue',  icon: ShieldCheck },
@@ -18,7 +19,9 @@ const ROL_AREA = { area_estrategica: 'encargado', lider_area: 'lider' };
 
 export default function Usuarios() {
   const { user: currentUser } = useAuth();
-  const { activePlan } = usePlan();
+  const { activePlan, planes } = usePlan();
+  const planPorId = id => planes.find(p => p.id === id);
+  const cfgPlan = tipoDe(activePlan);
   const [usuarios, setUsuarios] = useState([]);
   const [areas,    setAreas]    = useState([]);
   const [loading,  setLoading]  = useState(true);
@@ -108,7 +111,12 @@ export default function Usuarios() {
       {!loading && areas.length > 0 && (
         <div className="card overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-200 bg-gray-50">
-            <h2 className="text-sm font-semibold text-gray-700">Responsables por área estratégica</h2>
+            <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2 flex-wrap">
+              Responsables por área estratégica
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium ${cfgPlan.badge}`}>
+                <cfgPlan.icon size={11} /> {activePlan?.nombre}
+              </span>
+            </h2>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -187,11 +195,19 @@ export default function Usuarios() {
                       <td className="px-4 py-3">
                         {u.areas && u.areas.length > 0 ? (
                           <div className="flex flex-wrap gap-1">
-                            {u.areas.map(a => (
-                              <span key={a.id} className="text-xs bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full border border-indigo-200">
-                                {a.nombre}
-                              </span>
-                            ))}
+                            {u.areas.map(a => {
+                              const plan = planPorId(a.plan_id);
+                              const c = TIPO_PLAN[plan?.tipo];
+                              return (
+                                <span
+                                  key={a.id}
+                                  title={plan ? plan.nombre : ''}
+                                  className={`text-xs px-2 py-0.5 rounded-full border ${c ? c.badge : 'bg-gray-50 text-gray-600 border-gray-200'}`}
+                                >
+                                  {c && <strong className="mr-1">{c.sigla}</strong>}{a.nombre}
+                                </span>
+                              );
+                            })}
                           </div>
                         ) : <span className="text-xs text-gray-400">—</span>}
                       </td>
@@ -266,7 +282,9 @@ export default function Usuarios() {
           {ROL_AREA[form.rol] && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Áreas estratégicas asignadas
+                Áreas asignadas en <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs ${cfgPlan.badge}`}>
+                  <cfgPlan.icon size={11} /> {activePlan?.nombre}
+                </span>
               </label>
               {areas.length === 0 ? (
                 <p className="text-xs text-gray-400">No hay áreas disponibles para el plan activo.</p>
@@ -299,6 +317,7 @@ export default function Usuarios() {
                   ? 'El líder revisará y aprobará o rechazará las solicitudes de estas áreas.'
                   : 'El encargado solo podrá solicitar cambios en variables de las áreas asignadas.'}
                 {' '}Cada área admite un solo encargado y un solo líder.
+                {' '}Las áreas de otros planes se asignan cambiando de plan en la barra lateral y se conservan al guardar.
               </p>
             </div>
           )}

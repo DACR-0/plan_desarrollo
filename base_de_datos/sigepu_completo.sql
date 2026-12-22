@@ -1,6 +1,6 @@
 -- ============================================================
 -- SIGEPU – Sistema de Gestión del Plan de Desarrollo Universitario
--- Script ÚNICO de base de datos  |  Esquema versión 3.0
+-- Script ÚNICO de base de datos  |  Esquema versión 3.3
 --
 -- Contiene la estructura final completa (todas las migraciones ya
 -- incorporadas) y los datos de ejemplo. Con solo este archivo se monta
@@ -33,6 +33,16 @@
 --        área), cinco estados de solicitud, etapa de revisión del líder,
 --        control de aplicación única (aplicada_en), adjuntos múltiples
 --        (solicitud_adjuntos) y auditoría completa (solicitud_historial).
+--  v3.1  migration_informes_finales.sql
+--        Informes finales (informes_finales): el administrador carga el
+--        informe final y todos los usuarios lo consultan.
+--  v3.2  migration_notificaciones.sql
+--        Notificaciones y avisos (notificaciones, notificacion_usuario):
+--        apertura de períodos, informe final publicado y avisos del
+--        administrador, en el aplicativo y por correo SMTP.
+--  v3.3  migration_tipos_plan.sql
+--        planes.tipo (desarrollo / accion): Plan de Desarrollo y Plan de
+--        Acción en paralelo, con un plan vigente por tipo.
 --
 --  Las bases instaladas con versiones anteriores se actualizan ejecutando
 --  en orden los archivos de migración de la raíz del proyecto; este
@@ -79,10 +89,12 @@ CREATE TABLE planes (
   id          INT           PRIMARY KEY AUTO_INCREMENT,
   nombre      VARCHAR(500)  NOT NULL,
   descripcion TEXT,
+  tipo        ENUM('desarrollo','accion') NOT NULL DEFAULT 'desarrollo'
+              COMMENT 'desarrollo: Plan de Desarrollo (4 años, seguimiento semestral) · accion: Plan de Acción (1 año)',
   anio_inicio INT           NOT NULL,
   anio_fin    INT           NOT NULL,
   activo      BOOLEAN       DEFAULT TRUE,
-  vigente     BOOLEAN       NOT NULL DEFAULT FALSE COMMENT 'Plan actualmente seleccionado en el sistema',
+  vigente     BOOLEAN       NOT NULL DEFAULT FALSE COMMENT 'Plan vigente de su tipo (uno por tipo)',
   created_by  INT,
   created_at  TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -328,6 +340,58 @@ CREATE TABLE solicitud_historial (
   FOREIGN KEY (solicitud_id) REFERENCES solicitudes_cambio(id) ON DELETE CASCADE,
   FOREIGN KEY (usuario_id)   REFERENCES usuarios(id)           ON DELETE SET NULL,
   INDEX idx_hist_solicitud (solicitud_id, created_at)
+) ENGINE=InnoDB;
+
+-- Informes finales: los carga el administrador y los consultan todos los usuarios
+CREATE TABLE informes_finales (
+  id              INT          PRIMARY KEY AUTO_INCREMENT,
+  plan_id         INT          NOT NULL,
+  periodo_id      INT          NULL     COMMENT 'Período de seguimiento al que corresponde (opcional)',
+  titulo          VARCHAR(255) NOT NULL,
+  descripcion     TEXT         NULL,
+  archivo_url     VARCHAR(500) NOT NULL COMMENT 'Nombre del archivo en server/storage/informes',
+  nombre_original VARCHAR(255) NOT NULL,
+  mime_type       VARCHAR(150),
+  tamano_bytes    INT,
+  subido_por      INT          NULL,
+  created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (plan_id)    REFERENCES planes(id)               ON DELETE CASCADE,
+  FOREIGN KEY (periodo_id) REFERENCES periodos_seguimiento(id) ON DELETE SET NULL,
+  FOREIGN KEY (subido_por) REFERENCES usuarios(id)             ON DELETE SET NULL,
+  INDEX idx_informe_plan (plan_id, created_at)
+) ENGINE=InnoDB;
+
+-- Notificaciones y avisos (aplicativo + correo SMTP)
+CREATE TABLE notificaciones (
+  id               INT          PRIMARY KEY AUTO_INCREMENT,
+  tipo             ENUM('periodo_abierto','informe_publicado','aviso') NOT NULL DEFAULT 'aviso',
+  titulo           VARCHAR(255) NOT NULL,
+  mensaje          TEXT         NOT NULL,
+  enlace           VARCHAR(255) NULL     COMMENT 'Ruta del aplicativo a la que lleva la notificación',
+  plan_id          INT          NULL,
+  destinatarios    VARCHAR(255) NOT NULL DEFAULT 'todos' COMMENT 'todos o lista de roles separada por comas',
+  enviar_correo    BOOLEAN      NOT NULL DEFAULT TRUE,
+  creado_por       INT          NULL,
+  created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (plan_id)    REFERENCES planes(id)   ON DELETE SET NULL,
+  FOREIGN KEY (creado_por) REFERENCES usuarios(id) ON DELETE SET NULL,
+  INDEX idx_notif_fecha (created_at)
+) ENGINE=InnoDB;
+
+-- Entrega por usuario: lectura en el aplicativo y estado del correo
+CREATE TABLE notificacion_usuario (
+  id                INT          PRIMARY KEY AUTO_INCREMENT,
+  notificacion_id   INT          NOT NULL,
+  usuario_id        INT          NOT NULL,
+  leida_en          TIMESTAMP    NULL,
+  correo_estado     ENUM('pendiente','enviado','fallido','omitido') NOT NULL DEFAULT 'pendiente',
+  correo_error      VARCHAR(500) NULL,
+  correo_enviado_en TIMESTAMP    NULL,
+  FOREIGN KEY (notificacion_id) REFERENCES notificaciones(id) ON DELETE CASCADE,
+  FOREIGN KEY (usuario_id)      REFERENCES usuarios(id)       ON DELETE CASCADE,
+  UNIQUE KEY uk_notif_usuario (notificacion_id, usuario_id),
+  INDEX idx_nu_usuario (usuario_id, leida_en)
 ) ENGINE=InnoDB;
 
 -- ============================================================

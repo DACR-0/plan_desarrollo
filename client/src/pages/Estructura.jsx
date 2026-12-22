@@ -6,6 +6,7 @@ import {
 import api          from '../services/api';
 import { useAuth }  from '../context/AuthContext';
 import { usePlan }  from '../context/PlanContext';
+import { tipoDe }   from '../utils/planes';
 import toast        from 'react-hot-toast';
 import Modal        from '../components/Modal';
 import ProgressBar  from '../components/ProgressBar';
@@ -106,11 +107,12 @@ function calcAvance(indicadores = []) {
 // ─────────────────────────────────────────────────────────────
 export default function Estructura() {
   const { isAdmin }                      = useAuth();
-  const { activePlan, planes, fetchPlanes } = usePlan();
+  const { activePlan } = usePlan();
+  const planId = activePlan?.id ?? null;
+  const cfgPlan = tipoDe(activePlan);
 
   const [areas,   setAreas]   = useState([]);
   const [loading, setLoading] = useState(false);
-  const [planId,  setPlanId]  = useState(null);
 
   // Estado global de expansión
   const [force, setForce] = useState({ open: true, v: 0 });
@@ -121,11 +123,7 @@ export default function Estructura() {
   const [form,   setForm]   = useState({});
   const [saving, setSaving] = useState(false);
 
-  // Init planId desde el plan activo
-  useEffect(() => {
-    if (activePlan?.id && planId === null) setPlanId(activePlan.id);
-  }, [activePlan]);
-
+  // Sigue al plan seleccionado en la barra lateral
   useEffect(() => { if (planId) fetchAll(); }, [planId]);
 
   const fetchAll = async () => {
@@ -215,17 +213,12 @@ export default function Estructura() {
 
         {/* Selector de plan */}
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          <select
-            className="input-field max-w-xs"
-            value={planId ?? ''}
-            onChange={e => setPlanId(Number(e.target.value))}
-          >
-            {planes.map(p => (
-              <option key={p.id} value={p.id}>
-                {p.nombre} ({p.anio_inicio}–{p.anio_fin})
-              </option>
-            ))}
-          </select>
+          {activePlan && (
+            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium truncate ${cfgPlan.badge}`}>
+              <cfgPlan.icon size={15} className="flex-shrink-0" />
+              <span className="truncate">{activePlan.nombre}</span>
+            </span>
+          )}
           <span className="text-xs text-gray-400 hidden sm:block">Vista jerárquica del plan</span>
         </div>
 

@@ -47,7 +47,8 @@ const getAll = async (req, res) => {
       `SELECT u.id, u.nombre, u.email, u.rol, u.activo, u.ultimo_acceso, u.created_at,
               GROUP_CONCAT(ua.area_id ORDER BY ua.area_id SEPARATOR ',')  AS areas_ids,
               GROUP_CONCAT(ua.rol_area ORDER BY ua.area_id SEPARATOR ',') AS areas_roles,
-              GROUP_CONCAT(ae.nombre  ORDER BY ua.area_id SEPARATOR '||') AS areas_nombres
+              GROUP_CONCAT(ae.nombre  ORDER BY ua.area_id SEPARATOR '||') AS areas_nombres,
+              GROUP_CONCAT(ae.plan_id ORDER BY ua.area_id SEPARATOR ',')  AS areas_planes
        FROM usuarios u
        LEFT JOIN usuario_area ua       ON ua.usuario_id = u.id
        LEFT JOIN areas_estrategicas ae ON ae.id = ua.area_id
@@ -61,8 +62,10 @@ const getAll = async (req, res) => {
             id: parseInt(id),
             nombre: (u.areas_nombres || '').split('||')[i] || '',
             rol_area: (u.areas_roles || '').split(',')[i] || null,
+            plan_id: parseInt((u.areas_planes || '').split(',')[i]) || null,
           }))
         : [],
+      areas_planes:  undefined,
       areas_ids:     undefined,
       areas_nombres: undefined,
       areas_roles:   undefined,
@@ -80,7 +83,8 @@ const getById = async (req, res) => {
       `SELECT u.id, u.nombre, u.email, u.rol, u.activo, u.ultimo_acceso, u.created_at,
               GROUP_CONCAT(ua.area_id ORDER BY ua.area_id SEPARATOR ',')  AS areas_ids,
               GROUP_CONCAT(ua.rol_area ORDER BY ua.area_id SEPARATOR ',') AS areas_roles,
-              GROUP_CONCAT(ae.nombre  ORDER BY ua.area_id SEPARATOR '||') AS areas_nombres
+              GROUP_CONCAT(ae.nombre  ORDER BY ua.area_id SEPARATOR '||') AS areas_nombres,
+              GROUP_CONCAT(ae.plan_id ORDER BY ua.area_id SEPARATOR ',')  AS areas_planes
        FROM usuarios u
        LEFT JOIN usuario_area ua       ON ua.usuario_id = u.id
        LEFT JOIN areas_estrategicas ae ON ae.id = ua.area_id
@@ -97,8 +101,10 @@ const getById = async (req, res) => {
             id: parseInt(id),
             nombre: (u.areas_nombres || '').split('||')[i] || '',
             rol_area: (u.areas_roles || '').split(',')[i] || null,
+            plan_id: parseInt((u.areas_planes || '').split(',')[i]) || null,
           }))
         : [],
+      areas_planes:  undefined,
       areas_ids:     undefined,
       areas_nombres: undefined,
       areas_roles:   undefined,

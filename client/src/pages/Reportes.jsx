@@ -2,22 +2,22 @@ import { useState, useEffect } from 'react';
 import { FileText, Table, Download, BarChart3, TrendingUp, Target } from 'lucide-react';
 import api from '../services/api';
 import { usePlan } from '../context/PlanContext';
+import { tipoDe } from '../utils/planes';
 import ProgressBar from '../components/ProgressBar';
 import toast from 'react-hot-toast';
 
 export default function Reportes() {
-  const { planes, activePlan } = usePlan();
-  const [planId,  setPlanId]  = useState(null);
+  const { activePlan } = usePlan();
+  const planId = activePlan?.id ?? null;
+  const cfgPlan = tipoDe(activePlan);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  // Init planId from active plan when context loads
+  // Sigue al plan seleccionado en la barra lateral
   useEffect(() => {
-    if (activePlan?.id && planId === null) {
-      setPlanId(activePlan.id);
-      fetchSummary(activePlan.id);
-    }
-  }, [activePlan]);
+    if (planId) fetchSummary(planId);
+    else setSummary(null);
+  }, [planId]);
 
   const fetchSummary = id => {
     setLoading(true);
@@ -27,10 +27,6 @@ export default function Reportes() {
       .finally(() => setLoading(false));
   };
 
-  const handlePlanChange = id => {
-    setPlanId(id);
-    fetchSummary(id);
-  };
 
   const downloadFile = async (endpoint, filename) => {
     if (!planId) return toast.error('Selecciona un plan');
@@ -52,8 +48,8 @@ export default function Reportes() {
     }
   };
 
-  const downloadPDF   = () => downloadFile(`/api/reportes/pdf/${planId}`,   `reporte-plan-${planId}.pdf`);
-  const downloadExcel = () => downloadFile(`/api/reportes/excel/${planId}`, `reporte-plan-${planId}.xlsx`);
+  const downloadPDF   = () => downloadFile(`/api/reportes/pdf/${planId}`,   `reporte-${activePlan?.tipo || 'plan'}-${planId}.pdf`);
+  const downloadExcel = () => downloadFile(`/api/reportes/excel/${planId}`, `reporte-${activePlan?.tipo || 'plan'}-${planId}.xlsx`);
 
   return (
     <div className="space-y-6">
@@ -64,13 +60,12 @@ export default function Reportes() {
             <h2 className="text-base font-semibold text-gray-800 mb-1">Generación de Reportes</h2>
             <p className="text-sm text-gray-500">Exporta el estado actual del plan en PDF o Excel</p>
           </div>
-          <select
-            className="input-field max-w-xs"
-            value={planId}
-            onChange={e => handlePlanChange(e.target.value)}
-          >
-            {planes.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-          </select>
+          {activePlan && (
+            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium max-w-xs truncate ${cfgPlan.badge}`}>
+              <cfgPlan.icon size={15} className="flex-shrink-0" />
+              <span className="truncate">{activePlan.nombre}</span>
+            </span>
+          )}
         </div>
 
         <div className="flex gap-3 mt-4">

@@ -14,6 +14,18 @@ const ESTADO_CONFIG = {
 const fmt = d =>
   d ? new Date(d).toLocaleDateString('es-CO', { day:'2-digit', month:'short', year:'numeric' }) : '—';
 
+/** Suma N dias a una fecha 'YYYY-MM-DD' y devuelve 'YYYY-MM-DD' (sin desfase de zona horaria) */
+const sumarDias = (fecha, dias) => {
+  const d = new Date(`${fecha}T00:00:00`);
+  d.setDate(d.getDate() + dias);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/** Diferencia en dias entre dos fechas 'YYYY-MM-DD' */
+const difDias = (inicio, cierre) =>
+  Math.round((new Date(`${cierre}T00:00:00`) - new Date(`${inicio}T00:00:00`)) / 86400000);
+
 export default function Periodos() {
   const { activePlan } = usePlan();
   const planId = activePlan?.id;
@@ -23,6 +35,35 @@ export default function Periodos() {
   const [modal,    setModal]    = useState(false);
   const [editing,  setEditing]  = useState(null);
   const [form, setForm] = useState({ nombre: '', fecha_inicio: '', fecha_cierre: '' });
+  const [duracion, setDuracion] = useState({ cantidad: '', unidad: 'dias' });
+
+  // Recalcula la fecha de cierre a partir de la fecha de inicio y la duracion indicada
+  const aplicarDuracion = (fechaInicio, cantidad, unidad) => {
+    const n = parseInt(cantidad, 10);
+    if (!fechaInicio || !n || n < 1) return;
+    const dias = unidad === 'semanas' ? n * 7 : n;
+    setForm(p => ({ ...p, fecha_cierre: sumarDias(fechaInicio, dias) }));
+  };
+
+  const cambiarDuracion = cambios => {
+    const nueva = { ...duracion, ...cambios };
+    setDuracion(nueva);
+    aplicarDuracion(form.fecha_inicio, nueva.cantidad, nueva.unidad);
+  };
+
+  const cambiarInicio = valor => {
+    setForm(p => ({ ...p, fecha_inicio: valor }));
+    aplicarDuracion(valor, duracion.cantidad, duracion.unidad);
+  };
+
+  const cambiarCierre = valor => {
+    setForm(p => ({ ...p, fecha_cierre: valor }));
+    // Al editar el cierre manualmente, se refleja la duracion resultante en dias
+    if (form.fecha_inicio && valor) {
+      const d = difDias(form.fecha_inicio, valor);
+      setDuracion({ cantidad: d > 0 ? String(d) : '', unidad: 'dias' });
+    }
+  };
 
   useEffect(() => { if (planId) fetchData(); }, [planId]);
 
@@ -37,21 +78,30 @@ export default function Periodos() {
   const openCreate = () => {
     setEditing(null);
     setForm({ nombre: '', fecha_inicio: '', fecha_cierre: '' });
+    setDuracion({ cantidad: '', unidad: 'dias' });
     setModal(true);
   };
 
   const openEdit = p => {
     setEditing(p);
-    setForm({
-      nombre:       p.nombre,
-      fecha_inicio: p.fecha_inicio?.slice(0,10) || '',
-      fecha_cierre: p.fecha_cierre?.slice(0,10) || '',
-    });
+    const fi = p.fecha_inicio?.slice(0,10) || '';
+    const fc = p.fecha_cierre?.slice(0,10) || '';
+    setForm({ nombre: p.nombre, fecha_inicio: fi, fecha_cierre: fc });
+    const d = fi && fc ? difDias(fi, fc) : 0;
+    setDuracion(
+      d > 0 && d % 7 === 0
+        ? { cantidad: String(d / 7), unidad: 'semanas' }
+        : { cantidad: d > 0 ? String(d) : '', unidad: 'dias' }
+    );
     setModal(true);
   };
 
   const handleSave = async e => {
     e.preventDefault();
+    if (form.fecha_cierre < form.fecha_inicio) {
+      toast.error('La fecha de cierre no puede ser anterior a la fecha de inicio');
+      return;
+    }
     try {
       if (editing) {
         await api.put(`/periodos/${editing.id}`, form);
@@ -68,10 +118,10 @@ export default function Periodos() {
   };
 
   const handleActivar = async id => {
-    if (!confirm('Activar este periodo? Se abrira el reporte para los usuarios de area.')) return;
+    if (!confirm('¿Activar este periodo? Se abrirá el reporte para los usuarios de área y se notificará a todos los usuarios (en el aplicativo y por correo).')) return;
     try {
-      await api.put(`/periodos/${id}/activar`);
-      toast.success('Periodo activado');
+      const { data } = await api.put(`/periodos/${id}/activar`);
+      toast.success(data.message || 'Periodo activado');
       fetchData();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Error');
@@ -111,7 +161,7 @@ export default function Periodos() {
             Periodos de Seguimiento
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Gestiona los periodos semestrales de reporte de cambios.
+            Gestiona los periodos de reporte de cambios.
           </p>
         </div>
         <button onClick={openCreate} className="btn-primary">
@@ -122,8 +172,8 @@ export default function Periodos() {
       <div className="px-4 py-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-700 flex gap-2">
         <Clock size={16} className="flex-shrink-0 mt-0.5" />
         <span>
-          Los periodos deben tener una duracion de <strong>14 a 21 dias</strong> (2-3 semanas) y se
-          habilitan cada 6 meses. Solo puede haber <strong>un periodo activo</strong> por plan.
+          La duracion de cada periodo la define el administrador (en dias o semanas).
+          Solo puede haber <strong>un periodo activo</strong> por plan.
         </span>
       </div>
 
@@ -212,21 +262,43 @@ export default function Periodos() {
                 required type="date"
                 className="input-field"
                 value={form.fecha_inicio}
-                onChange={e => setForm(p => ({ ...p, fecha_inicio: e.target.value }))}
+                onChange={e => cambiarInicio(e.target.value)}
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de cierre *</label>
-              <input
-                required type="date"
-                className="input-field"
-                value={form.fecha_cierre}
-                onChange={e => setForm(p => ({ ...p, fecha_cierre: e.target.value }))}
-              />
+              <label className="block text-sm font-medium text-gray-700 mb-1">Duracion</label>
+              <div className="flex gap-2">
+                <input
+                  type="number" min="1"
+                  className="input-field w-24"
+                  placeholder="Ej: 3"
+                  value={duracion.cantidad}
+                  onChange={e => cambiarDuracion({ cantidad: e.target.value })}
+                />
+                <select
+                  className="input-field flex-1"
+                  value={duracion.unidad}
+                  onChange={e => cambiarDuracion({ unidad: e.target.value })}
+                >
+                  <option value="dias">Dias</option>
+                  <option value="semanas">Semanas</option>
+                </select>
+              </div>
             </div>
           </div>
-          <p className="text-xs text-amber-600 bg-amber-50 px-3 py-2 rounded-lg border border-amber-200">
-            La duracion debe ser entre 14 y 21 dias (2-3 semanas).
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de cierre *</label>
+            <input
+              required type="date"
+              className="input-field"
+              min={form.fecha_inicio || undefined}
+              value={form.fecha_cierre}
+              onChange={e => cambiarCierre(e.target.value)}
+            />
+          </div>
+          <p className="text-xs text-blue-700 bg-blue-50 px-3 py-2 rounded-lg border border-blue-200">
+            Indica la duracion en dias o semanas y la fecha de cierre se calcula automaticamente,
+            o elige la fecha de cierre directamente. No hay limite de duracion.
           </p>
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setModal(false)} className="btn-secondary">Cancelar</button>

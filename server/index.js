@@ -29,6 +29,8 @@ app.use('/api/dashboard',   require('./routes/dashboard.routes'));
 app.use('/api/reportes',    require('./routes/reportes.routes'));
 app.use('/api/periodos',    require('./routes/periodos.routes'));
 app.use('/api/solicitudes', require('./routes/solicitudes.routes'));
+app.use('/api/informes',    require('./routes/informes.routes'));
+app.use('/api/notificaciones', require('./routes/notificaciones.routes'));
 
 // ── Health check ───────────────────────────────────────────
 app.get('/api/health', (_req, res) =>
@@ -43,6 +45,9 @@ app.use((err, _req, res, _next) => {
     message: err.message || 'Error interno del servidor',
   });
 });
+
+// ── Ajustes de esquema pendientes (idempotentes) ───────────
+require('./utils/esquema').migrar();
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () =>

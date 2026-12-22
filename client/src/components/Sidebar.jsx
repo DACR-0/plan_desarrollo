@@ -2,10 +2,10 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, GitBranch, Target, BarChart3,
   Variable, FileText, Users, LogOut, GraduationCap,
-  BookCopy, CheckCircle2, CalendarClock, ClipboardList,
+  BookCopy, CalendarClock, ClipboardList, FileCheck2, Bell,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { usePlan } from '../context/PlanContext';
+import PlanSwitcher from './PlanSwitcher';
 
 const ROL_LABELS = {
   admin: 'Administrador',
@@ -16,7 +16,6 @@ const ROL_LABELS = {
 
 export default function Sidebar() {
   const { user, logout, isAdmin } = useAuth();
-  const { activePlan } = usePlan();
 
   const navLink = (to, Icon, label) => (
     <NavLink
@@ -43,30 +42,23 @@ export default function Sidebar() {
           </div>
           <div>
             <p className="text-white font-bold text-base leading-tight">SIGEPU</p>
-            <p className="text-primary-200 text-xs">Plan de Desarrollo</p>
+            <p className="text-primary-200 text-xs">Seguimiento de planes</p>
           </div>
         </div>
       </div>
 
-      {activePlan && (
-        <div className="mx-3 mt-3 px-3 py-2 bg-primary-700/60 rounded-lg border border-primary-600">
-          <div className="flex items-center gap-1.5 mb-0.5">
-            <CheckCircle2 size={11} className="text-green-400 flex-shrink-0" />
-            <span className="text-green-300 text-xs font-semibold">Plan Activo</span>
-          </div>
-          <p className="text-white text-xs font-medium leading-tight truncate">{activePlan.nombre}</p>
-          <p className="text-primary-300 text-xs">{activePlan.anio_inicio}–{activePlan.anio_fin}</p>
-        </div>
-      )}
+      <PlanSwitcher />
 
       <nav className="flex-1 px-3 py-3 space-y-0.5">
         {navLink('/planes',      BookCopy,        'Planes')}
         {navLink('/dashboard',   LayoutDashboard, 'Dashboard')}
-        {navLink('/estructura',  GitBranch,       'Estructura PDU')}
+        {navLink('/estructura',  GitBranch,       'Estructura')}
         {navLink('/indicadores', BarChart3,        'Indicadores')}
         {navLink('/metas',       Target,           'Metas')}
         {navLink('/variables',   Variable,         'Variables')}
         {navLink('/reportes',    FileText,         'Reportes')}
+        {navLink('/informe-final', FileCheck2,     'Informe Final')}
+        {navLink('/notificaciones', Bell,         'Notificaciones')}
 
         <div className="pt-3 pb-1 px-3">
           <span className="text-primary-400 text-xs font-semibold uppercase tracking-wider">Seguimiento</span>
