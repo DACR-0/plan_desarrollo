@@ -58,3 +58,5 @@ coverage/
 # Temporales
 *.tmp
 *.temp
+*.tar.gz
+*.tar.gz

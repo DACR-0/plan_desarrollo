@@ -50,8 +50,8 @@ app.use((err, _req, res, _next) => {
 require('./utils/esquema').migrar();
 
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () =>
-  console.log(`\n🚀  SIGEPU Backend corriendo en http://localhost:${PORT}\n`)
+app.listen(PORT, '127.0.0.1', () =>
+  console.log(`\n🚀  SIGEPU Backend corriendo en http://127.0.0.1:${PORT}\n`)
 );
 
 module.exports = app;
