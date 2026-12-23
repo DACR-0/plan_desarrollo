@@ -10,7 +10,6 @@ const getDashboard = async (req, res) => {
          COUNT(DISTINCT ae.id)  AS total_areas,
          COUNT(DISTINCT og.id)  AS total_obj_generales,
          COUNT(DISTINCT oe.id)  AS total_obj_especificos,
-         COUNT(DISTINCT m.id)   AS total_metas,
          COUNT(DISTINCT i.id)   AS total_indicadores,
          ROUND(AVG(i.porcentaje_cumplimiento),2) AS avance_global,
          SUM(CASE WHEN i.porcentaje_cumplimiento >= 90 THEN 1 ELSE 0 END) AS indicadores_en_meta,
@@ -19,8 +18,7 @@ const getDashboard = async (req, res) => {
        FROM areas_estrategicas ae
        JOIN objetivos_generales og ON og.area_id = ae.id
        JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-       JOIN metas m ON m.objetivo_especifico_id = oe.id
-       JOIN indicadores i ON i.meta_id = m.id
+       JOIN indicadores i ON i.objetivo_especifico_id = oe.id
        WHERE ae.plan_id = ? AND ae.activo=TRUE AND i.activo=TRUE`, [planId]
     );
 
@@ -32,8 +30,7 @@ const getDashboard = async (req, res) => {
        FROM areas_estrategicas ae
        JOIN objetivos_generales og ON og.area_id = ae.id
        JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-       JOIN metas m ON m.objetivo_especifico_id = oe.id
-       JOIN indicadores i ON i.meta_id = m.id
+       JOIN indicadores i ON i.objetivo_especifico_id = oe.id
        WHERE ae.plan_id = ? AND ae.activo=TRUE AND i.activo=TRUE
        GROUP BY ae.id, ae.codigo, ae.nombre
        ORDER BY ae.orden`, [planId]
@@ -44,8 +41,7 @@ const getDashboard = async (req, res) => {
       `SELECT i.id, i.nombre, i.porcentaje_cumplimiento, i.valor_actual, i.valor_meta,
               i.unidad_medida, ae.codigo AS area_codigo
        FROM indicadores i
-       JOIN metas m ON m.id = i.meta_id
-       JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+       JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
        JOIN objetivos_generales og ON og.id = oe.objetivo_general_id
        JOIN areas_estrategicas ae ON ae.id = og.area_id
        WHERE ae.plan_id = ? AND i.activo=TRUE
@@ -57,8 +53,7 @@ const getDashboard = async (req, res) => {
       `SELECT i.id, i.nombre, i.porcentaje_cumplimiento, i.valor_actual, i.valor_meta,
               i.unidad_medida, ae.codigo AS area_codigo
        FROM indicadores i
-       JOIN metas m ON m.id = i.meta_id
-       JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+       JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
        JOIN objetivos_generales og ON og.id = oe.objetivo_general_id
        JOIN areas_estrategicas ae ON ae.id = og.area_id
        WHERE ae.plan_id = ? AND i.activo=TRUE
@@ -71,8 +66,7 @@ const getDashboard = async (req, res) => {
               ROUND(AVG(ih.porcentaje_cumplimiento),2) AS promedio_cumplimiento
        FROM indicador_historico ih
        JOIN indicadores i ON i.id = ih.indicador_id
-       JOIN metas m ON m.id = i.meta_id
-       JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+       JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
        JOIN objetivos_generales og ON og.id = oe.objetivo_general_id
        JOIN areas_estrategicas ae ON ae.id = og.area_id
        WHERE ae.plan_id = ?

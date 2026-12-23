@@ -11,8 +11,7 @@ const getAllGenerales = async (req, res) => {
                FROM objetivos_generales og
                JOIN areas_estrategicas ae ON ae.id = og.area_id
                LEFT JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-               LEFT JOIN metas m ON m.objetivo_especifico_id = oe.id
-               LEFT JOIN indicadores i ON i.meta_id = m.id AND i.activo = TRUE
+               LEFT JOIN indicadores i ON i.objetivo_especifico_id = oe.id AND i.activo = TRUE
                WHERE og.activo = TRUE`;
     const params = [];
     if (area_id) { sql += ' AND og.area_id = ?'; params.push(area_id); }
@@ -89,8 +88,7 @@ const getAllEspecificos = async (req, res) => {
                FROM objetivos_especificos oe
                JOIN objetivos_generales og ON og.id = oe.objetivo_general_id
                JOIN areas_estrategicas ae ON ae.id = og.area_id
-               LEFT JOIN metas m ON m.objetivo_especifico_id = oe.id
-               LEFT JOIN indicadores i ON i.meta_id = m.id AND i.activo = TRUE
+               LEFT JOIN indicadores i ON i.objetivo_especifico_id = oe.id AND i.activo = TRUE
                WHERE oe.activo = TRUE`;
     const params = [];
     if (og_id)   { sql += ' AND oe.objetivo_general_id = ?'; params.push(og_id); }

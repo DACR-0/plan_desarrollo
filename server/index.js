@@ -21,7 +21,6 @@ app.use('/api/auth',        require('./routes/auth.routes'));
 app.use('/api/planes',      require('./routes/planes.routes'));
 app.use('/api/areas',       require('./routes/areas.routes'));
 app.use('/api/objetivos',   require('./routes/objetivos.routes'));
-app.use('/api/metas',       require('./routes/metas.routes'));
 app.use('/api/indicadores', require('./routes/indicadores.routes'));
 app.use('/api/variables',   require('./routes/variables.routes'));
 app.use('/api/usuarios',    require('./routes/usuarios.routes'));

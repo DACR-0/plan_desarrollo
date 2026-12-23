@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
-  LayoutDashboard, GitBranch, Target, BarChart3,
+  LayoutDashboard, GitBranch, BarChart3,
   Variable, FileText, Users, LogOut, GraduationCap,
   BookCopy, CalendarClock, ClipboardList, FileCheck2, Bell,
 } from 'lucide-react';
@@ -54,7 +54,6 @@ export default function Sidebar() {
         {navLink('/dashboard',   LayoutDashboard, 'Dashboard')}
         {navLink('/estructura',  GitBranch,       'Estructura')}
         {navLink('/indicadores', BarChart3,        'Indicadores')}
-        {navLink('/metas',       Target,           'Metas')}
         {navLink('/variables',   Variable,         'Variables')}
         {navLink('/reportes',    FileText,         'Reportes')}
         {navLink('/informe-final', FileCheck2,     'Informe Final')}

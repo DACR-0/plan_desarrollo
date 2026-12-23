@@ -1,6 +1,6 @@
 -- ============================================================
 -- SIGEPU – Sistema de Gestión del Plan de Desarrollo Universitario
--- Script ÚNICO de base de datos  |  Esquema versión 3.3
+-- Script ÚNICO de base de datos  |  Esquema versión 3.4
 --
 -- Contiene la estructura final completa (todas las migraciones ya
 -- incorporadas) y los datos de ejemplo. Con solo este archivo se monta
@@ -43,6 +43,10 @@
 --  v3.3  migration_tipos_plan.sql
 --        planes.tipo (desarrollo / accion): Plan de Desarrollo y Plan de
 --        Acción en paralelo, con un plan vigente por tipo.
+--  v3.4  migration_indicadores_sin_metas.sql
+--        Se elimina el nivel de metas: los indicadores cuelgan directamente
+--        del objetivo específico (indicadores.objetivo_especifico_id). La
+--        tabla metas y la columna indicadores.meta_id quedan obsoletas.
 --
 --  Las bases instaladas con versiones anteriores se actualizan ejecutando
 --  en orden los archivos de migración de la raíz del proyecto; este
@@ -82,7 +86,7 @@ CREATE TABLE usuarios (
 -- ============================================================
 -- 2. ESTRUCTURA DEL PLAN
 --    planes → areas_estrategicas → objetivos_generales
---           → objetivos_especificos → metas → indicadores
+--           → objetivos_especificos → indicadores
 -- ============================================================
 
 CREATE TABLE planes (
@@ -144,6 +148,8 @@ CREATE TABLE objetivos_especificos (
   INDEX idx_oe_og (objetivo_general_id)
 ) ENGINE=InnoDB;
 
+-- Obsoleta desde v3.4: se conserva solo por compatibilidad con datos anteriores.
+-- Los indicadores cuelgan directamente del objetivo específico.
 CREATE TABLE metas (
   id                      INT             PRIMARY KEY AUTO_INCREMENT,
   objetivo_especifico_id  INT             NOT NULL,
@@ -164,7 +170,8 @@ CREATE TABLE metas (
 
 CREATE TABLE indicadores (
   id                      INT            PRIMARY KEY AUTO_INCREMENT,
-  meta_id                 INT            NOT NULL,
+  objetivo_especifico_id  INT            NOT NULL COMMENT 'Objetivo específico al que pertenece el indicador',
+  meta_id                 INT            NULL     COMMENT 'Obsoleto (v3.4): ya no se usa el nivel de metas',
   nombre                  VARCHAR(500)   NOT NULL,
   descripcion             TEXT,
   formula                 TEXT           NOT NULL COMMENT 'Fórmula usando nombres de variables',
@@ -177,7 +184,9 @@ CREATE TABLE indicadores (
   activo                  BOOLEAN        DEFAULT TRUE,
   created_at              TIMESTAMP      DEFAULT CURRENT_TIMESTAMP,
   updated_at              TIMESTAMP      DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  FOREIGN KEY (meta_id) REFERENCES metas(id) ON DELETE CASCADE,
+  FOREIGN KEY (objetivo_especifico_id) REFERENCES objetivos_especificos(id) ON DELETE CASCADE,
+  FOREIGN KEY (meta_id) REFERENCES metas(id) ON DELETE SET NULL,
+  INDEX idx_ind_oe (objetivo_especifico_id),
   INDEX idx_ind_meta (meta_id)
 ) ENGINE=InnoDB;
 
@@ -297,6 +306,8 @@ CREATE TABLE solicitudes_cambio (
   fecha_envio          TIMESTAMP      DEFAULT CURRENT_TIMESTAMP,
   fecha_resolucion     TIMESTAMP      NULL,
   aplicada_en          TIMESTAMP      NULL     COMMENT 'Fecha en que se aplicó el valor (una sola vez)',
+  permite_subsanar     BOOLEAN        NOT NULL DEFAULT TRUE COMMENT 'Si el rechazo del administrador admite corrección y reenvío',
+  subsanaciones        INT            NOT NULL DEFAULT 0    COMMENT 'Veces que la solicitud fue corregida y reenviada',
   FOREIGN KEY (periodo_id)   REFERENCES periodos_seguimiento(id) ON DELETE CASCADE,
   FOREIGN KEY (variable_id)  REFERENCES variables(id),
   FOREIGN KEY (usuario_id)   REFERENCES usuarios(id),
@@ -329,7 +340,7 @@ CREATE TABLE solicitud_adjuntos (
 CREATE TABLE solicitud_historial (
   id              INT          PRIMARY KEY AUTO_INCREMENT,
   solicitud_id    INT          NOT NULL,
-  accion          VARCHAR(40)  NOT NULL COMMENT 'creada, aprobada_lider, rechazada_lider, aprobada_admin, rechazada_admin',
+  accion          VARCHAR(40)  NOT NULL COMMENT 'creada, aprobada_lider, rechazada_lider, aprobada_admin, rechazada_admin, subsanada, desistida',
   estado_anterior VARCHAR(30)  NULL,
   estado_nuevo    VARCHAR(30)  NOT NULL,
   usuario_id      INT          NULL,
@@ -409,8 +420,7 @@ SELECT
 FROM areas_estrategicas ae
   JOIN objetivos_generales   og ON og.area_id = ae.id
   JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-  JOIN metas                  m ON m.objetivo_especifico_id = oe.id
-  JOIN indicadores             i ON i.meta_id = m.id
+  JOIN indicadores             i ON i.objetivo_especifico_id = oe.id
 WHERE ae.activo = TRUE AND i.activo = TRUE
 GROUP BY ae.id, ae.plan_id, ae.codigo, ae.nombre;
 
@@ -465,27 +475,18 @@ INSERT INTO objetivos_especificos (id, objetivo_general_id, codigo, nombre, orde
   (7, 6, 'AE5-OG1-OE1', 'Reducción de deserción estudiantil',         1),
   (8, 6, 'AE5-OG1-OE2', 'Programas de apoyo socioeconómico',          2);
 
-INSERT INTO metas (id, objetivo_especifico_id, codigo, nombre, linea_base, valor_meta, unidad_medida, anio_meta, orden) VALUES
-  (1, 1, 'M1.1', 'Renovar mallas en el 100% de programas',     40, 100, '%',             2026, 1),
-  (2, 2, 'M2.1', 'Incrementar docentes PhD al 50%',            30,  50, '%',             2026, 1),
-  (3, 2, 'M2.2', 'Tasa de graduación oportuna ≥ 85%',          58,  85, '%',             2026, 2),
-  (4, 3, 'M3.1', 'Movilidad estudiantil saliente ≥ 12%',        4,  12, '%',             2026, 1),
-  (5, 4, 'M4.1', 'Publicaciones indexadas ≥ 50 anuales',       20,  50, 'Publicaciones', 2026, 1),
-  (6, 5, 'M5.1', '20 proyectos de extensión activos',           8,  20, 'Proyectos',     2026, 1),
-  (7, 6, 'M6.1', '80% de programas con acreditación vigente',  45,  80, '%',             2026, 1),
-  (8, 7, 'M7.1', 'Reducir deserción académica a < 10%',        22,  10, '%',             2026, 1),
-  (9, 8, 'M8.1', '300 estudiantes con apoyo activo',          120, 300, 'Estudiantes',   2026, 1);
+-- (Las metas ya no se usan: los indicadores cuelgan directamente del objetivo específico)
 
-INSERT INTO indicadores (id, meta_id, nombre, formula, unidad_medida, linea_base, valor_meta, valor_actual, porcentaje_cumplimiento, periodo_calculo) VALUES
+INSERT INTO indicadores (id, objetivo_especifico_id, nombre, formula, unidad_medida, linea_base, valor_meta, valor_actual, porcentaje_cumplimiento, periodo_calculo) VALUES
   (1, 1, 'Porcentaje de programas con malla renovada',  '(Prog_Renovados / Total_Programas) * 100',         '%',             40,  100,  80,   80.00, 'anual'),
   (2, 2, 'Porcentaje de docentes con título doctoral',  '(Docentes_PhD / Total_Docentes) * 100',            '%',             30,   50,  40,   50.00, 'anual'),
-  (3, 3, 'Tasa de graduación oportuna',                 '(Graduados_Oportunos / Total_Matriculados) * 100', '%',             58,   85,  65.8, 46.15, 'anual'),
-  (4, 4, 'Movilidad estudiantil saliente (%)',          '(Est_Movilidad / Total_Matriculados) * 100',       '%',              4,   12,  8.1,  51.25, 'anual'),
-  (5, 5, 'Publicaciones en revistas indexadas',         'Pub_Scopus + Pub_WoS',                             'Publicaciones', 20,   50,  39,   63.33, 'anual'),
-  (6, 6, 'Proyectos de extensión activos',              'Proyectos_Activos',                                'Proyectos',      8,   20,  15,   58.33, 'semestral'),
-  (7, 7, 'Porcentaje de programas acreditados',         '(Prog_Acreditados / Total_Programas_2) * 100',     '%',             45,   80,  70,   71.43, 'anual'),
-  (8, 8, 'Tasa de deserción académica',                 '(Desertores / Total_Matriculados_2) * 100',        '%',             22,   10,  18.8, 26.67, 'semestral'),
-  (9, 9, 'Estudiantes con apoyo socioeconómico',        'Est_Con_Apoyo',                                    'Estudiantes',  120,  300, 240,   66.67, 'semestral');
+  (3, 2, 'Tasa de graduación oportuna',                 '(Graduados_Oportunos / Total_Matriculados) * 100', '%',             58,   85,  65.8, 46.15, 'anual'),
+  (4, 3, 'Movilidad estudiantil saliente (%)',          '(Est_Movilidad / Total_Matriculados) * 100',       '%',              4,   12,  8.1,  51.25, 'anual'),
+  (5, 4, 'Publicaciones en revistas indexadas',         'Pub_Scopus + Pub_WoS',                             'Publicaciones', 20,   50,  39,   63.33, 'anual'),
+  (6, 5, 'Proyectos de extensión activos',              'Proyectos_Activos',                                'Proyectos',      8,   20,  15,   58.33, 'semestral'),
+  (7, 6, 'Porcentaje de programas acreditados',         '(Prog_Acreditados / Total_Programas_2) * 100',     '%',             45,   80,  70,   71.43, 'anual'),
+  (8, 7, 'Tasa de deserción académica',                 '(Desertores / Total_Matriculados_2) * 100',        '%',             22,   10,  18.8, 26.67, 'semestral'),
+  (9, 8, 'Estudiantes con apoyo socioeconómico',        'Est_Con_Apoyo',                                    'Estudiantes',  120,  300, 240,   66.67, 'semestral');
 
 -- Variables del plan 1 con su área responsable
 INSERT INTO variables (id, plan_id, area_id, nombre, descripcion, valor_actual, unidad) VALUES

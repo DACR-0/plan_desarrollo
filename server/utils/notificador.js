@@ -201,9 +201,32 @@ const enviarCorreos = async (notificacionId, { soloFallidos = false } = {}) => {
  */
 const notificar = async ({
   tipo = TIPOS.AVISO, titulo, mensaje, enlace = null, planId = null,
-  roles = 'todos', enviarCorreo = true, creadoPor = null,
+  roles = 'todos', enviarCorreo = true, creadoPor = null, usuarioIds = null,
 }) => {
   await asegurarTablas();
+
+  // Destinatarios puntuales (p. ej. encargado y líder de un área)
+  if (Array.isArray(usuarioIds)) {
+    const ids = [...new Set(usuarioIds.filter(Boolean))];
+    if (!ids.length) return { id: null, destinatarios: 0 };
+    const [usuarios] = await db.query('SELECT id FROM usuarios WHERE activo = TRUE AND id IN (?)', [ids]);
+    if (!usuarios.length) return { id: null, destinatarios: 0 };
+    const [r] = await db.query(
+      `INSERT INTO notificaciones
+         (tipo, titulo, mensaje, enlace, plan_id, destinatarios, enviar_correo, creado_por)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [tipo, titulo, mensaje, enlace, planId, 'usuarios', !!enviarCorreo, creadoPor]
+    );
+    await db.query(
+      'INSERT INTO notificacion_usuario (notificacion_id, usuario_id, correo_estado) VALUES ?',
+      [usuarios.map(u => [r.insertId, u.id, enviarCorreo ? 'pendiente' : 'omitido'])]
+    );
+    if (enviarCorreo)
+      setImmediate(() =>
+        enviarCorreos(r.insertId).catch(err => console.error('✉️  Error enviando correos:', err.message))
+      );
+    return { id: r.insertId, destinatarios: usuarios.length };
+  }
 
   const listaRoles = roles === 'todos' || !roles?.length
     ? ROLES

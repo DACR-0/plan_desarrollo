@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit, Trash2, Save, History } from 'lucide-react';
+import { Plus, Edit, Trash2, Save, History, Building2, AlertTriangle, UserCheck, User, FileDown, FileSpreadsheet } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { usePlan } from '../context/PlanContext';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
+import ResponsablesExcelModal from '../components/ResponsablesExcelModal';
+import { descargarArchivo } from '../utils/descargas';
 
 export default function Variables() {
   const { isAdmin } = useAuth();
@@ -21,7 +23,13 @@ export default function Variables() {
   // Modal crear / editar
   const [modal,      setModal]      = useState(false);
   const [editingVar, setEditingVar] = useState(null);
-  const [form,       setForm]       = useState({ nombre: '', descripcion: '', valor_actual: 0, unidad: '' });
+  const FORM_VACIO = { nombre: '', descripcion: '', valor_actual: 0, unidad: '', area_id: '' };
+  const [form,       setForm]       = useState(FORM_VACIO);
+
+  // Áreas del plan (para asignar el responsable de la variable)
+  const [areas,      setAreas]      = useState([]);
+  const [filtroArea, setFiltroArea] = useState('');
+  const [modalResp,  setModalResp]  = useState(false);
 
   // Modal historial
   const [histModal, setHistModal] = useState(false);
@@ -29,6 +37,12 @@ export default function Variables() {
   const [histTitle, setHistTitle] = useState('');
 
   useEffect(() => { if (planId) fetchData(); }, [planId]);
+  useEffect(() => {
+    if (planId)
+      api.get(`/areas?plan_id=${planId}`)
+        .then(r => setAreas(r.data.data || []))
+        .catch(() => {});
+  }, [planId]);
 
   const fetchData = () => {
     setLoading(true);
@@ -74,22 +88,30 @@ export default function Variables() {
   // ── Crear / Editar variable ──────────────────────────────
   const openCreate = () => {
     setEditingVar(null);
-    setForm({ nombre: '', descripcion: '', valor_actual: 0, unidad: '' });
+    setForm(FORM_VACIO);
     setModal(true);
   };
   const openEdit = v => {
     setEditingVar(v);
-    setForm({ nombre: v.nombre, descripcion: v.descripcion || '', valor_actual: v.valor_actual, unidad: v.unidad || '' });
+    setForm({
+      nombre: v.nombre, descripcion: v.descripcion || '', valor_actual: v.valor_actual,
+      unidad: v.unidad || '', area_id: v.area_id ? String(v.area_id) : '',
+    });
     setModal(true);
   };
   const handleSave = async e => {
     e.preventDefault();
+    if (!form.area_id && !confirm(
+      'La variable quedará SIN responsable: ningún encargado de área podrá reportar cambios sobre ella ' +
+      '(solo el administrador podrá actualizarla). ¿Continuar?'
+    )) return;
+    const datos = { ...form, area_id: form.area_id ? Number(form.area_id) : null };
     try {
       if (editingVar) {
-        await api.put(`/variables/${editingVar.id}`, { ...form, activo: true });
+        await api.put(`/variables/${editingVar.id}`, { ...datos, activo: true });
         toast.success('Variable actualizada');
       } else {
-        await api.post('/variables', { ...form, plan_id: planId });
+        await api.post('/variables', { ...datos, plan_id: planId });
         toast.success('Variable creada');
       }
       setModal(false);
@@ -120,10 +142,15 @@ export default function Variables() {
   };
 
   const pendingCount = Object.keys(editing).length;
+  const sinResponsable = variables.filter(v => !v.area_id).length;
   const filtered = variables.filter(v =>
-    v.nombre.toLowerCase().includes(filtro.toLowerCase()) ||
-    (v.descripcion || '').toLowerCase().includes(filtro.toLowerCase())
+    (v.nombre.toLowerCase().includes(filtro.toLowerCase()) ||
+     (v.descripcion || '').toLowerCase().includes(filtro.toLowerCase())) &&
+    (filtroArea === ''        ? true
+     : filtroArea === 'ninguna' ? !v.area_id
+     : String(v.area_id) === filtroArea)
   );
+  const areaSel = areas.find(a => String(a.id) === String(form.area_id));
 
   if (!planId) return (
     <div className="card p-12 text-center">
@@ -143,8 +170,31 @@ export default function Variables() {
             value={filtro}
             onChange={e => setFiltro(e.target.value)}
           />
+          <select
+            className="input-field max-w-xs"
+            value={filtroArea}
+            onChange={e => setFiltroArea(e.target.value)}
+          >
+            <option value="">Todas las áreas responsables</option>
+            <option value="ninguna">Sin responsable ({sinResponsable})</option>
+            {areas.map(a => (
+              <option key={a.id} value={a.id}>{a.codigo ? `[${a.codigo}] ` : ''}{a.nombre}</option>
+            ))}
+          </select>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
+          <button
+            onClick={() => descargarArchivo(`/variables/exportar?plan_id=${planId}`, 'variables.xlsx')}
+            className="btn-secondary"
+            title="Descargar en Excel el listado de variables con su área, encargado y líder"
+          >
+            <FileDown size={16} /> Descargar listado
+          </button>
+          {isAdmin() && (
+            <button onClick={() => setModalResp(true)} className="btn-secondary" title="Asignar variables a encargados con una plantilla Excel">
+              <FileSpreadsheet size={16} /> Asignar responsables (Excel)
+            </button>
+          )}
           {pendingCount > 0 && isAdmin() && (
             <button onClick={handleBatchUpdate} className="btn-primary bg-green-600 hover:bg-green-700">
               <Save size={16} /> Guardar {pendingCount} cambio{pendingCount > 1 ? 's' : ''}
@@ -162,7 +212,19 @@ export default function Variables() {
       <div className="px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-700">
         Las variables son de ámbito de plan y pueden usarse en cualquier indicador referenciando su nombre en la fórmula.
         Total: <strong>{variables.length}</strong> variable{variables.length !== 1 ? 's' : ''}.
+        {' '}El <strong>encargado</strong> del área responsable reporta los cambios de la variable y su <strong>líder</strong> los revisa.
       </div>
+
+      {isAdmin() && sinResponsable > 0 && (
+        <div className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex items-center gap-2">
+          <AlertTriangle size={14} className="flex-shrink-0" />
+          <span>
+            Hay <strong>{sinResponsable}</strong> variable{sinResponsable !== 1 ? 's' : ''} sin área responsable:
+            los encargados no podrán reportar cambios sobre ella{sinResponsable !== 1 ? 's' : ''}.
+          </span>
+          <button onClick={() => setFiltroArea('ninguna')} className="ml-auto underline font-medium whitespace-nowrap">Ver</button>
+        </div>
+      )}
 
       {/* Tabla */}
       {loading ? (
@@ -177,6 +239,7 @@ export default function Variables() {
                 <tr>
                   <th className="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Nombre (en fórmula)</th>
                   <th className="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Descripción</th>
+                  <th className="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Responsable</th>
                   <th className="text-right px-4 py-3 font-semibold text-gray-600 text-xs">Valor Actual</th>
                   <th className="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Unidad</th>
                   <th className="px-4 py-3" />
@@ -191,6 +254,25 @@ export default function Variables() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500 max-w-[250px] truncate">{v.descripcion || '—'}</td>
+                    <td className="px-4 py-3 text-xs">
+                      {v.area_id ? (
+                        <div className="min-w-[160px]">
+                          <p className="text-gray-700 font-medium flex items-center gap-1">
+                            <Building2 size={12} className="text-gray-400 flex-shrink-0" />
+                            <span className="truncate max-w-[200px]" title={v.area_nombre}>
+                              {v.area_codigo ? `[${v.area_codigo}] ` : ''}{v.area_nombre}
+                            </span>
+                          </p>
+                          <p className={v.encargado_nombre ? 'text-gray-500' : 'text-amber-600'}>
+                            {v.encargado_nombre ? `Encargado: ${v.encargado_nombre}` : 'Área sin encargado asignado'}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                          <AlertTriangle size={11} /> Sin responsable
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       {isAdmin() ? (
                         editing[v.id] !== undefined ? (
@@ -292,6 +374,54 @@ export default function Variables() {
             </div>
           </div>
           <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Área responsable</label>
+            <select
+              className="input-field"
+              value={form.area_id}
+              onChange={e => setForm(p => ({ ...p, area_id: e.target.value }))}
+            >
+              <option value="">— Sin responsable —</option>
+              {areas.map(a => (
+                <option key={a.id} value={a.id}>
+                  {a.codigo ? `[${a.codigo}] ` : ''}{a.nombre}{a.encargado_nombre ? ` — ${a.encargado_nombre}` : ' — (sin encargado)'}
+                </option>
+              ))}
+            </select>
+            {areaSel ? (
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                <div className={`flex items-start gap-1.5 p-2 rounded-lg border ${areaSel.encargado_nombre ? 'bg-gray-50 border-gray-200' : 'bg-amber-50 border-amber-200'}`}>
+                  <User size={13} className="mt-0.5 flex-shrink-0 text-gray-400" />
+                  <span>
+                    <span className="block text-gray-400">Encargado (reporta)</span>
+                    <span className={areaSel.encargado_nombre ? 'text-gray-700 font-medium' : 'text-amber-700'}>
+                      {areaSel.encargado_nombre || 'No asignado'}
+                    </span>
+                  </span>
+                </div>
+                <div className={`flex items-start gap-1.5 p-2 rounded-lg border ${areaSel.lider_nombre ? 'bg-gray-50 border-gray-200' : 'bg-amber-50 border-amber-200'}`}>
+                  <UserCheck size={13} className="mt-0.5 flex-shrink-0 text-gray-400" />
+                  <span>
+                    <span className="block text-gray-400">Líder (revisa)</span>
+                    <span className={areaSel.lider_nombre ? 'text-gray-700 font-medium' : 'text-amber-700'}>
+                      {areaSel.lider_nombre || 'No asignado'}
+                    </span>
+                  </span>
+                </div>
+                {(!areaSel.encargado_nombre || !areaSel.lider_nombre) && (
+                  <p className="col-span-2 text-amber-700">
+                    Asigna los responsables del área en <strong>Usuarios</strong> para que puedan reportar y revisar cambios.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-400 mt-1">
+                {areas.length
+                  ? 'El encargado del área elegida podrá reportar cambios de esta variable mediante solicitudes de cambio.'
+                  : 'Este plan aún no tiene áreas estratégicas. Créalas en Estructura.'}
+              </p>
+            )}
+          </div>
+          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Descripción</label>
             <textarea
               rows={2}
@@ -306,6 +436,15 @@ export default function Variables() {
           </div>
         </form>
       </Modal>
+
+      {isAdmin() && (
+        <ResponsablesExcelModal
+          open={modalResp}
+          onClose={() => setModalResp(false)}
+          plan={activePlan}
+          onAplicado={() => { setModalResp(false); fetchData(); }}
+        />
+      )}
 
       {/* Modal Historial */}
       <Modal open={histModal} onClose={() => setHistModal(false)} title={histTitle} size="lg">

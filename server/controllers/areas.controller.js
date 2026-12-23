@@ -5,12 +5,15 @@ const getAll = async (req, res) => {
     const { plan_id } = req.query;
     const [rows] = await db.query(
       `SELECT ae.*,
-              ROUND(COALESCE(AVG(i.porcentaje_cumplimiento),0),2) AS avance
+              ROUND(COALESCE(AVG(i.porcentaje_cumplimiento),0),2) AS avance,
+              (SELECT u.nombre FROM usuario_area ua JOIN usuarios u ON u.id = ua.usuario_id
+                WHERE ua.area_id = ae.id AND ua.rol_area = 'encargado' AND u.activo = TRUE LIMIT 1) AS encargado_nombre,
+              (SELECT u.nombre FROM usuario_area ua JOIN usuarios u ON u.id = ua.usuario_id
+                WHERE ua.area_id = ae.id AND ua.rol_area = 'lider' AND u.activo = TRUE LIMIT 1)     AS lider_nombre
        FROM areas_estrategicas ae
        LEFT JOIN objetivos_generales   og ON og.area_id = ae.id
        LEFT JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-       LEFT JOIN metas                  m ON m.objetivo_especifico_id = oe.id
-       LEFT JOIN indicadores             i ON i.meta_id = m.id AND i.activo = TRUE
+       LEFT JOIN indicadores             i ON i.objetivo_especifico_id = oe.id AND i.activo = TRUE
        WHERE ae.activo = TRUE ${plan_id ? 'AND ae.plan_id = ?' : ''}
        GROUP BY ae.id
        ORDER BY ae.plan_id, ae.orden`,

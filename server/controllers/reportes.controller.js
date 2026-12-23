@@ -1,6 +1,7 @@
 const db          = require('../config/db');
 const PDFDocument = require('pdfkit');
 const ExcelJS     = require('exceljs');
+const seguimientos = require('../utils/seguimientos');
 
 // ── Helpers ─────────────────────────────────────────────────
 function statusColor(pct) {
@@ -33,15 +34,13 @@ async function getPlanData(planId) {
       COUNT(DISTINCT ae.id) AS total_areas,
       COUNT(DISTINCT og.id) AS total_og,
       COUNT(DISTINCT oe.id) AS total_oe,
-      COUNT(DISTINCT m.id)  AS total_metas,
       SUM(CASE WHEN i.porcentaje_cumplimiento >= 90                                    THEN 1 ELSE 0 END) AS en_meta,
       SUM(CASE WHEN i.porcentaje_cumplimiento >= 50 AND i.porcentaje_cumplimiento < 90 THEN 1 ELSE 0 END) AS en_progreso,
       SUM(CASE WHEN i.porcentaje_cumplimiento <  50                                    THEN 1 ELSE 0 END) AS en_riesgo
     FROM areas_estrategicas ae
     LEFT JOIN objetivos_generales   og ON og.area_id                = ae.id  AND og.activo = TRUE
     LEFT JOIN objetivos_especificos oe ON oe.objetivo_general_id    = og.id  AND oe.activo = TRUE
-    LEFT JOIN metas                 m  ON m.objetivo_especifico_id  = oe.id  AND m.activo  = TRUE
-    LEFT JOIN indicadores           i  ON i.meta_id                 = m.id   AND i.activo  = TRUE
+    LEFT JOIN indicadores           i  ON i.objetivo_especifico_id = oe.id   AND i.activo  = TRUE
     WHERE ae.plan_id = ? AND ae.activo = TRUE
   `, [planId]);
 
@@ -52,8 +51,7 @@ async function getPlanData(planId) {
     FROM areas_estrategicas ae
     LEFT JOIN objetivos_generales   og ON og.area_id               = ae.id AND og.activo = TRUE
     LEFT JOIN objetivos_especificos oe ON oe.objetivo_general_id   = og.id AND oe.activo = TRUE
-    LEFT JOIN metas                 m  ON m.objetivo_especifico_id = oe.id AND m.activo  = TRUE
-    LEFT JOIN indicadores           i  ON i.meta_id                = m.id  AND i.activo  = TRUE
+    LEFT JOIN indicadores           i  ON i.objetivo_especifico_id = oe.id  AND i.activo  = TRUE
     WHERE ae.plan_id = ? AND ae.activo = TRUE
     GROUP BY ae.id ORDER BY ae.orden
   `, [planId]);
@@ -66,8 +64,7 @@ async function getPlanData(planId) {
     FROM objetivos_generales og
     JOIN areas_estrategicas ae ON ae.id = og.area_id AND ae.activo = TRUE
     LEFT JOIN objetivos_especificos oe ON oe.objetivo_general_id   = og.id AND oe.activo = TRUE
-    LEFT JOIN metas                 m  ON m.objetivo_especifico_id = oe.id AND m.activo  = TRUE
-    LEFT JOIN indicadores           i  ON i.meta_id                = m.id  AND i.activo  = TRUE
+    LEFT JOIN indicadores           i  ON i.objetivo_especifico_id = oe.id  AND i.activo  = TRUE
     WHERE ae.plan_id = ? AND og.activo = TRUE
     GROUP BY og.id ORDER BY ae.orden, og.id
   `, [planId]);
@@ -81,41 +78,23 @@ async function getPlanData(planId) {
     FROM objetivos_especificos oe
     JOIN objetivos_generales og ON og.id = oe.objetivo_general_id AND og.activo = TRUE
     JOIN areas_estrategicas  ae ON ae.id = og.area_id             AND ae.activo = TRUE
-    LEFT JOIN metas       m ON m.objetivo_especifico_id = oe.id AND m.activo = TRUE
-    LEFT JOIN indicadores i ON i.meta_id                = m.id  AND i.activo = TRUE
+    LEFT JOIN indicadores i ON i.objetivo_especifico_id = oe.id  AND i.activo = TRUE
     WHERE ae.plan_id = ? AND oe.activo = TRUE
     GROUP BY oe.id ORDER BY ae.orden, og.id, oe.id
-  `, [planId]);
-
-  const [metas] = await db.query(`
-    SELECT m.id, m.nombre, m.linea_base, m.valor_meta, m.unidad_medida,
-           oe.id AS oe_id, oe.codigo AS oe_codigo,
-           og.id AS og_id, ae.id AS area_id,
-           ROUND(COALESCE(AVG(i.porcentaje_cumplimiento), 0), 2) AS avance,
-           COUNT(DISTINCT i.id) AS total_indicadores
-    FROM metas m
-    JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id AND oe.activo = TRUE
-    JOIN objetivos_generales   og ON og.id = oe.objetivo_general_id   AND og.activo = TRUE
-    JOIN areas_estrategicas    ae ON ae.id = og.area_id               AND ae.activo = TRUE
-    LEFT JOIN indicadores i ON i.meta_id = m.id AND i.activo = TRUE
-    WHERE ae.plan_id = ? AND m.activo = TRUE
-    GROUP BY m.id ORDER BY ae.orden, og.id, oe.id, m.id
   `, [planId]);
 
   const [indicadores] = await db.query(`
     SELECT i.id, i.nombre, i.formula, i.unidad_medida,
            i.linea_base, i.valor_meta, i.valor_actual, i.porcentaje_cumplimiento, i.periodo_calculo,
-           m.id AS meta_id, m.nombre AS meta_nombre,
            oe.id AS oe_id, oe.nombre AS oe_nombre, oe.codigo AS oe_codigo,
            og.id AS og_id, og.nombre AS og_nombre, og.codigo AS og_codigo,
            ae.id AS area_id, ae.nombre AS area_nombre, ae.codigo AS area_codigo
     FROM indicadores i
-    JOIN metas                 m  ON m.id  = i.meta_id
-    JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+    JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
     JOIN objetivos_generales   og ON og.id = oe.objetivo_general_id
     JOIN areas_estrategicas    ae ON ae.id = og.area_id
     WHERE ae.plan_id = ? AND i.activo = TRUE
-    ORDER BY ae.orden, og.id, oe.id, m.id, i.id
+    ORDER BY ae.orden, og.id, oe.id, i.id
   `, [planId]);
 
   const [variables] = await db.query(
@@ -123,7 +102,7 @@ async function getPlanData(planId) {
     [planId]
   );
 
-  return { plan, kpis, areas, ogs, oes, metas, indicadores, variables };
+  return { plan, kpis, areas, ogs, oes, indicadores, variables };
 }
 
 // ── PDF ──────────────────────────────────────────────────────
@@ -182,7 +161,7 @@ const exportPDF = async (req, res) => {
     doc.y = kpiY + 58;
 
     doc.fontSize(8).fillColor('#374151').text(
-      `Áreas: ${n(kpis.total_areas)}  ·  Obj. Generales: ${n(kpis.total_og)}  ·  Obj. Específicos: ${n(kpis.total_oe)}  ·  Metas: ${n(kpis.total_metas)}`,
+      `Áreas: ${n(kpis.total_areas)}  ·  Obj. Generales: ${n(kpis.total_og)}  ·  Obj. Específicos: ${n(kpis.total_oe)}  ·  Indicadores: ${n(kpis.total_indicadores)}`,
       { align: 'center' }
     );
     doc.moveDown(1);
@@ -264,7 +243,7 @@ const exportPDF = async (req, res) => {
         doc.fontSize(9).fillColor('#111827')
            .text(`${indNum}. ${trunc(ind.nombre, 72)}`, L + 5, ry + 3, { width: TW, lineBreak: false });
         doc.fontSize(7.5).fillColor('#6b7280')
-           .text(`Meta: ${trunc(ind.meta_nombre, 80)}`, L + 5, ry + 15, { width: TW, lineBreak: false });
+           .text(`Obj. específico: ${trunc(`${ind.oe_codigo ? ind.oe_codigo + ' ' : ''}${ind.oe_nombre}`, 70)}`, L + 5, ry + 15, { width: TW, lineBreak: false });
         doc.fontSize(7.5).fillColor('#374151')
            .text(`Fórmula: ${trunc(ind.formula, 75)}`, L + 5, ry + 25, { width: TW, lineBreak: false });
         doc.fontSize(7.5).fillColor('#6b7280')
@@ -340,7 +319,7 @@ const exportExcel = async (req, res) => {
     const data = await getPlanData(req.params.plan_id);
     if (!data) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
 
-    const { plan, kpis, areas, ogs, oes, metas, indicadores, variables } = data;
+    const { plan, kpis, areas, ogs, oes, indicadores, variables } = data;
 
     const wb = new ExcelJS.Workbook();
     wb.creator = 'SIGEPU';
@@ -406,7 +385,6 @@ const exportExcel = async (req, res) => {
       ['Total Áreas Estratégicas',         n(kpis.total_areas)],
       ['Total Objetivos Generales',        n(kpis.total_og)],
       ['Total Objetivos Específicos',      n(kpis.total_oe)],
-      ['Total Metas',                      n(kpis.total_metas)],
       ['Total Indicadores',                n(kpis.total_indicadores)],
       ['Indicadores en Meta (≥90%)',       n(kpis.en_meta)],
       ['Indicadores en Progreso (50–89%)', n(kpis.en_progreso)],
@@ -441,7 +419,7 @@ const exportExcel = async (req, res) => {
     // ── Hoja 2: Indicadores ──────────────────────────────
     const ws2 = wb.addWorksheet('Indicadores');
     ws2.addRow([
-      'Área Estratégica', 'Obj. General', 'Obj. Específico', 'Meta',
+      'Área Estratégica', 'Obj. General', 'Obj. Específico',
       'Indicador', 'Fórmula', 'Unidad', 'Línea Base',
       'Valor Meta', 'Valor Actual', 'Cumplimiento (%)', 'Estado', 'Período',
     ]);
@@ -453,7 +431,6 @@ const exportExcel = async (req, res) => {
         `${ind.area_codigo} – ${ind.area_nombre}`,
         `${ind.og_codigo || ''} ${ind.og_nombre}`.trim(),
         `${ind.oe_codigo || ''} ${ind.oe_nombre}`.trim(),
-        ind.meta_nombre,
         ind.nombre,
         ind.formula,
         ind.unidad_medida || '',
@@ -465,20 +442,20 @@ const exportExcel = async (req, res) => {
         ind.periodo_calculo || '',
       ]);
       dataRow(row, i);
-      [11, 12].forEach(col => {
+      [10, 11].forEach(col => {
         row.getCell(col).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusArgb(pct) } };
-        row.getCell(col).font = { bold: col === 11, color: { argb: 'FFFFFFFF' } };
+        row.getCell(col).font = { bold: col === 10, color: { argb: 'FFFFFFFF' } };
         row.getCell(col).alignment = { horizontal: 'center', vertical: 'middle' };
       });
     });
 
     ws2.columns = [
-      { width: 28 }, { width: 30 }, { width: 30 }, { width: 35 },
+      { width: 28 }, { width: 30 }, { width: 35 },
       { width: 40 }, { width: 35 }, { width: 12 }, { width: 12 },
       { width: 12 }, { width: 14 }, { width: 16 }, { width: 14 }, { width: 14 },
     ];
 
-    // ── Hoja 3: Jerarquía (OG → OE → Meta) ──────────────
+    // ── Hoja 3: Jerarquía (OG → OE → Indicador) ─────────
     const ws3 = wb.addWorksheet('Jerarquía');
     ws3.addRow(['Nivel', 'Código', 'Nombre / Descripción', 'Indicadores', 'Avance (%)', 'Estado']);
     hdrRow(ws3, 1);
@@ -517,14 +494,16 @@ const exportExcel = async (req, res) => {
             oeRow.getCell(col).alignment = { horizontal: 'center', vertical: 'middle' };
           });
 
-          metas.filter(m => m.oe_id === oe.id).forEach((m, mi) => {
-            const mRow = ws3.addRow(['      Meta', '', m.nombre, m.total_indicadores, m.avance, statusLabel(m.avance)]);
-            mRow.getCell(1).font = { italic: true, color: { argb: 'FF6B7280' } };
-            mRow.eachCell(c => { c.border = bdr; });
+          // Indicadores del objetivo específico (ya no hay nivel de metas)
+          indicadores.filter(ind => ind.oe_id === oe.id).forEach(ind => {
+            const pct  = n(ind.porcentaje_cumplimiento);
+            const iRow = ws3.addRow(['      Indicador', '', ind.nombre, '', pct, statusLabel(pct)]);
+            iRow.getCell(1).font = { italic: true, color: { argb: 'FF6B7280' } };
+            iRow.eachCell(c => { c.border = bdr; });
             [5, 6].forEach(col => {
-              mRow.getCell(col).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusArgb(m.avance) } };
-              mRow.getCell(col).font = { bold: col === 5, color: { argb: 'FFFFFFFF' } };
-              mRow.getCell(col).alignment = { horizontal: 'center', vertical: 'middle' };
+              iRow.getCell(col).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusArgb(pct) } };
+              iRow.getCell(col).font = { bold: col === 5, color: { argb: 'FFFFFFFF' } };
+              iRow.getCell(col).alignment = { horizontal: 'center', vertical: 'middle' };
             });
           });
         });
@@ -559,4 +538,72 @@ const exportExcel = async (req, res) => {
   }
 };
 
-module.exports = { exportPDF, exportExcel };
+// ── Reportes por seguimiento ─────────────────────────────────
+const nombreArchivo = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+
+const enviar = (res, buffer, nombre, tipo) => {
+  res.setHeader('Content-Type', tipo);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+  res.send(Buffer.from(buffer));
+};
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** GET /api/reportes/:plan_id/seguimientos – resumen de cada seguimiento */
+const listaSeguimientos = async (req, res) => {
+  try {
+    const r = await seguimientos.listaSeguimientos(req.params.plan_id);
+    if (!r) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
+    res.json({ success: true, data: r });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error calculando los seguimientos' });
+  }
+};
+
+/** GET /api/reportes/:plan_id/seguimientos/:periodo_id – detalle de un seguimiento */
+const detalleSeguimiento = async (req, res) => {
+  try {
+    const r = await seguimientos.detalleSeguimiento(req.params.plan_id, req.params.periodo_id);
+    if (!r) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
+    if (!r.corte) return res.status(404).json({ success: false, message: 'Seguimiento no encontrado en este plan' });
+    res.json({ success: true, data: seguimientos.limpiar(r.corte) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error calculando el seguimiento' });
+  }
+};
+
+const archivoSeguimiento = formato => async (req, res) => {
+  try {
+    const gen = formato === 'pdf' ? seguimientos.pdfSeguimiento : seguimientos.excelSeguimiento;
+    const r = await gen(req.params.plan_id, req.params.periodo_id);
+    if (!r) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
+    if (!r.buffer) return res.status(404).json({ success: false, message: 'Seguimiento no encontrado en este plan' });
+    const nombre = `seguimiento_${nombreArchivo(r.periodo.nombre)}.${formato === 'pdf' ? 'pdf' : 'xlsx'}`;
+    enviar(res, r.buffer, nombre, formato === 'pdf' ? 'application/pdf' : XLSX);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error generando el reporte del seguimiento' });
+  }
+};
+
+/** GET /api/reportes/:plan_id/evolucion/excel – todos los seguimientos lado a lado */
+const evolucionExcel = async (req, res) => {
+  try {
+    const r = await seguimientos.excelEvolucion(req.params.plan_id);
+    if (!r) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
+    enviar(res, r.buffer, `evolucion_${nombreArchivo(r.plan.nombre)}.xlsx`, XLSX);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error generando la evolución' });
+  }
+};
+
+module.exports = {
+  exportPDF, exportExcel,
+  listaSeguimientos, detalleSeguimiento,
+  seguimientoExcel: archivoSeguimiento('excel'),
+  seguimientoPDF:   archivoSeguimiento('pdf'),
+  evolucionExcel,
+};

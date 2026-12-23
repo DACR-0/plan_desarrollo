@@ -445,7 +445,7 @@ function Historial() {
   };
 
   const destinatariosTexto = d =>
-    d === 'todos' ? 'Todos' : d.split(',').map(r => ROL_LABELS[r] || r).join(', ');
+    d === 'todos' ? 'Todos' : d === 'usuarios' ? 'Usuarios puntuales' : d.split(',').map(r => ROL_LABELS[r] || r).join(', ');
 
   if (loading) return (
     <div className="flex justify-center py-16">

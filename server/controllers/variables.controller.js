@@ -1,14 +1,36 @@
 const db = require('../config/db');
 const { evaluateFormula, calculateCompliance } = require('../utils/formulaEngine');
 
+/**
+ * Valida el área responsable de una variable: debe existir, estar activa y
+ * pertenecer al MISMO plan que la variable. Devuelve un mensaje de error o null.
+ */
+const validarArea = async (areaId, planId) => {
+  if (!areaId) return null;
+  const [rows] = await db.query(
+    'SELECT id FROM areas_estrategicas WHERE id = ? AND plan_id = ? AND activo = TRUE',
+    [areaId, planId]
+  );
+  return rows.length ? null : 'El área responsable no pertenece a este plan';
+};
+
 /** Listar variables, opcionalmente filtradas por plan */
 const getAll = async (req, res) => {
   try {
     const { plan_id } = req.query;
-    let sql = 'SELECT * FROM variables WHERE activo = TRUE';
+    // Incluye el área responsable con su encargado (quien reporta) y su líder (quien revisa)
+    let sql = `
+      SELECT v.*, ae.nombre AS area_nombre, ae.codigo AS area_codigo,
+             (SELECT u.nombre FROM usuario_area ua JOIN usuarios u ON u.id = ua.usuario_id
+               WHERE ua.area_id = v.area_id AND ua.rol_area = 'encargado' AND u.activo = TRUE LIMIT 1) AS encargado_nombre,
+             (SELECT u.nombre FROM usuario_area ua JOIN usuarios u ON u.id = ua.usuario_id
+               WHERE ua.area_id = v.area_id AND ua.rol_area = 'lider' AND u.activo = TRUE LIMIT 1)     AS lider_nombre
+      FROM variables v
+      LEFT JOIN areas_estrategicas ae ON ae.id = v.area_id
+      WHERE v.activo = TRUE`;
     const params = [];
-    if (plan_id) { sql += ' AND plan_id = ?'; params.push(plan_id); }
-    sql += ' ORDER BY nombre';
+    if (plan_id) { sql += ' AND v.plan_id = ?'; params.push(plan_id); }
+    sql += ' ORDER BY v.nombre';
     const [rows] = await db.query(sql, params);
     res.json({ success: true, data: rows });
   } catch (err) {
@@ -31,11 +53,21 @@ const getById = async (req, res) => {
 const create = async (req, res) => {
   try {
     const { plan_id, nombre, descripcion, valor_actual = 0, unidad } = req.body;
+    const area_id = req.body.area_id || null;
     if (!plan_id || !nombre)
       return res.status(400).json({ success: false, message: 'plan_id y nombre son requeridos' });
+
+    const errorArea = await validarArea(area_id, plan_id);
+    if (errorArea) return res.status(400).json({ success: false, message: errorArea });
+
     const [r] = await db.query(
-      'INSERT INTO variables (plan_id, nombre, descripcion, valor_actual, unidad) VALUES (?,?,?,?,?)',
-      [plan_id, nombre, descripcion, valor_actual, unidad]
+      'INSERT INTO variables (plan_id, area_id, nombre, descripcion, valor_actual, unidad) VALUES (?,?,?,?,?,?)',
+      [plan_id, area_id, nombre, descripcion, valor_actual, unidad]
+    );
+    // Valor inicial en el historial: permite reconstruir el valor en cada seguimiento
+    await db.query(
+      'INSERT INTO variable_historico (variable_id, valor, periodo, usuario_id, observacion) VALUES (?,?,?,?,?)',
+      [r.insertId, valor_actual ?? 0, null, req.user.id, 'Valor inicial']
     );
     res.status(201).json({ success: true, message: 'Variable creada', id: r.insertId });
   } catch (err) {
@@ -51,9 +83,28 @@ const update = async (req, res) => {
     const [old] = await db.query('SELECT * FROM variables WHERE id = ?', [req.params.id]);
     if (!old.length) return res.status(404).json({ success: false, message: 'Variable no encontrada' });
 
+    // area_id: si no se envía se conserva el actual
+    const area_id = req.body.area_id === undefined ? old[0].area_id : (req.body.area_id || null);
+    if (area_id !== old[0].area_id) {
+      const errorArea = await validarArea(area_id, old[0].plan_id);
+      if (errorArea) return res.status(400).json({ success: false, message: errorArea });
+
+      // Una solicitud en trámite quedó asignada al encargado y líder del área anterior
+      const [pend] = await db.query(
+        `SELECT COUNT(*) AS n FROM solicitudes_cambio
+         WHERE variable_id = ? AND estado IN ('pendiente_lider','pendiente_admin')`,
+        [req.params.id]
+      );
+      if (pend[0].n > 0)
+        return res.status(400).json({
+          success: false,
+          message: `No se puede cambiar el responsable: la variable tiene ${pend[0].n} solicitud(es) de cambio en trámite. Resuélvelas primero.`,
+        });
+    }
+
     await db.query(
-      'UPDATE variables SET nombre=?,descripcion=?,valor_actual=?,unidad=?,activo=? WHERE id=?',
-      [nombre, descripcion, valor_actual, unidad, activo, req.params.id]
+      'UPDATE variables SET nombre=?,descripcion=?,valor_actual=?,unidad=?,activo=?,area_id=? WHERE id=?',
+      [nombre, descripcion, valor_actual, unidad, activo ?? true, area_id, req.params.id]
     );
 
     if (parseFloat(old[0].valor_actual) !== parseFloat(valor_actual)) {
@@ -123,8 +174,7 @@ const updateBatch = async (req, res) => {
       // Todos los indicadores activos del plan
       const [inds] = await conn.query(
         `SELECT i.* FROM indicadores i
-         JOIN metas m ON m.id = i.meta_id
-         JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+         JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
          JOIN objetivos_generales   og ON og.id = oe.objetivo_general_id
          JOIN areas_estrategicas    ae ON ae.id = og.area_id
          WHERE ae.plan_id = ? AND i.activo = TRUE`, [planId]

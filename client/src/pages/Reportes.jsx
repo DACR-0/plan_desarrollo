@@ -5,6 +5,7 @@ import { usePlan } from '../context/PlanContext';
 import { tipoDe } from '../utils/planes';
 import ProgressBar from '../components/ProgressBar';
 import toast from 'react-hot-toast';
+import ReporteSeguimientos from '../components/ReporteSeguimientos';
 
 export default function Reportes() {
   const { activePlan } = usePlan();
@@ -58,7 +59,7 @@ export default function Reportes() {
         <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-gray-800 mb-1">Generación de Reportes</h2>
-            <p className="text-sm text-gray-500">Exporta el estado actual del plan en PDF o Excel</p>
+            <p className="text-sm text-gray-500">Exporta el estado actual del plan en PDF o Excel, o consulta cada seguimiento más abajo</p>
           </div>
           {activePlan && (
             <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium max-w-xs truncate ${cfgPlan.badge}`}>
@@ -84,7 +85,9 @@ export default function Reportes() {
         </div>
       </div>
 
-      {/* Vista previa */}
+      {planId && <ReporteSeguimientos planId={planId} />}
+
+      {/* Vista previa: estado actual */}
       {loading ? (
         <div className="flex justify-center py-16"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-700" /></div>
       ) : summary && (

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit, Trash2, ShieldCheck, User, Building2, UserCheck, AlertTriangle } from 'lucide-react';
+import { Plus, Edit, Trash2, ShieldCheck, User, Building2, UserCheck, AlertTriangle, FileDown } from 'lucide-react';
+import { descargarArchivo } from '../utils/descargas';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
@@ -23,6 +24,8 @@ export default function Usuarios() {
   const planPorId = id => planes.find(p => p.id === id);
   const cfgPlan = tipoDe(activePlan);
   const [usuarios, setUsuarios] = useState([]);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroRol, setFiltroRol] = useState('');
   const [areas,    setAreas]    = useState([]);
   const [loading,  setLoading]  = useState(true);
   const [modal,    setModal]    = useState(false);
@@ -101,10 +104,43 @@ export default function Usuarios() {
     catch { toast.error('Error'); }
   };
 
+  const texto = busqueda.trim().toLowerCase();
+  const usuariosFiltrados = usuarios.filter(u =>
+    (!filtroRol || u.rol === filtroRol) &&
+    (!texto ||
+      u.nombre.toLowerCase().includes(texto) ||
+      u.email.toLowerCase().includes(texto) ||
+      (u.areas || []).some(a => (a.nombre || '').toLowerCase().includes(texto)))
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <button onClick={openCreate} className="btn-primary"><Plus size={16} /> Nuevo Usuario</button>
+      <div className="flex flex-col sm:flex-row gap-2 sm:items-center justify-between">
+        <div className="flex gap-2 flex-wrap">
+          <input
+            className="input-field max-w-xs"
+            placeholder="Buscar por nombre, correo o área…"
+            value={busqueda}
+            onChange={e => setBusqueda(e.target.value)}
+          />
+          <select className="input-field max-w-[200px]" value={filtroRol} onChange={e => setFiltroRol(e.target.value)}>
+            <option value="">Todos los roles</option>
+            <option value="admin">Administradores</option>
+            <option value="consultor">Consultores</option>
+            <option value="area_estrategica">Encargados de área</option>
+            <option value="lider_area">Líderes de área</option>
+          </select>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => descargarArchivo('/usuarios/exportar', 'usuarios.xlsx')}
+            className="btn-secondary"
+            title="Descargar en Excel el listado de usuarios con sus áreas asignadas"
+          >
+            <FileDown size={16} /> Descargar listado
+          </button>
+          <button onClick={openCreate} className="btn-primary"><Plus size={16} /> Nuevo Usuario</button>
+        </div>
       </div>
 
       {/* Cobertura: cada área debe tener un encargado y un líder */}
@@ -172,7 +208,7 @@ export default function Usuarios() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {usuarios.map(u => {
+                {usuariosFiltrados.map(u => {
                   const rc = ROL_LABELS[u.rol] || { label: u.rol, color: 'badge-green', icon: User };
                   const RI = rc.icon;
                   return (

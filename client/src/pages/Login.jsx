@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 const FEATURES = [
-  { icon: Target,      title: 'Objetivos y metas',      text: 'Estructura completa del plan de desarrollo en un solo lugar.' },
+  { icon: Target,      title: 'Objetivos e indicadores',      text: 'Estructura completa del plan de desarrollo en un solo lugar.' },
   { icon: BarChart3,   title: 'Indicadores en línea',   text: 'Cálculo automático del avance a partir de las variables.' },
   { icon: ShieldCheck, title: 'Cambios con trazabilidad', text: 'Solicitudes revisadas por el líder y aprobadas por la administración.' },
 ];

@@ -18,34 +18,31 @@ const validarFormulaEnPlan = async (formula, planId) => {
     : `Fórmula no válida: ${r.error}`;
 };
 
-/** plan_id al que pertenece una meta (por jerarquía) */
-const planDeMeta = async metaId => {
+/** plan_id al que pertenece un objetivo específico (por jerarquía); null si no existe o está inactivo */
+const planDeObjetivo = async oeId => {
   const [rows] = await db.query(
     `SELECT ae.plan_id
-     FROM metas m
-     JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+     FROM objetivos_especificos oe
      JOIN objetivos_generales   og ON og.id = oe.objetivo_general_id
      JOIN areas_estrategicas    ae ON ae.id = og.area_id
-     WHERE m.id = ?`, [metaId]
+     WHERE oe.id = ? AND oe.activo = TRUE`, [oeId]
   );
   return rows[0]?.plan_id ?? null;
 };
 
 const getAll = async (req, res) => {
   try {
-    const { meta_id, plan_id } = req.query;
+    const { objetivo_especifico_id, plan_id } = req.query;
     let sql = `SELECT i.*,
-                      m.nombre AS meta_nombre, m.unidad_medida AS meta_unidad,
-                      oe.nombre AS obj_especifico_nombre,
+                      oe.codigo AS obj_especifico_codigo, oe.nombre AS obj_especifico_nombre,
                       ae.nombre AS area_nombre, ae.plan_id
                FROM indicadores i
-               JOIN metas m ON m.id = i.meta_id
-               JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+               JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
                JOIN objetivos_generales og ON og.id = oe.objetivo_general_id
                JOIN areas_estrategicas ae ON ae.id = og.area_id
                WHERE i.activo = TRUE`;
     const params = [];
-    if (meta_id) { sql += ' AND i.meta_id = ?';   params.push(meta_id); }
+    if (objetivo_especifico_id) { sql += ' AND i.objetivo_especifico_id = ?'; params.push(objetivo_especifico_id); }
     if (plan_id) { sql += ' AND ae.plan_id = ?';  params.push(plan_id); }
     sql += ' ORDER BY ae.orden, i.id';
 
@@ -60,11 +57,10 @@ const getAll = async (req, res) => {
 const getById = async (req, res) => {
   try {
     const [rows] = await db.query(
-      `SELECT i.*, m.nombre AS meta_nombre, m.linea_base AS meta_linea_base,
+      `SELECT i.*, oe.codigo AS obj_especifico_codigo,
               oe.nombre AS obj_especifico_nombre, ae.nombre AS area_nombre, ae.plan_id
        FROM indicadores i
-       JOIN metas m ON m.id = i.meta_id
-       JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+       JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
        JOIN objetivos_generales og ON og.id = oe.objetivo_general_id
        JOIN areas_estrategicas ae ON ae.id = og.area_id
        WHERE i.id = ?`, [req.params.id]
@@ -86,20 +82,20 @@ const getById = async (req, res) => {
 
 const create = async (req, res) => {
   try {
-    const { meta_id, nombre, descripcion, formula, unidad_medida,
+    const { objetivo_especifico_id, nombre, descripcion, formula, unidad_medida,
             linea_base = 0, valor_meta, periodo_calculo } = req.body;
-    if (!meta_id || !nombre || !formula || valor_meta === undefined)
-      return res.status(400).json({ success: false, message: 'meta_id, nombre, formula y valor_meta requeridos' });
+    if (!objetivo_especifico_id || !nombre || !formula || valor_meta === undefined || valor_meta === '')
+      return res.status(400).json({ success: false, message: 'Objetivo específico, nombre, fórmula y valor meta son requeridos' });
 
-    const planId = await planDeMeta(meta_id);
-    if (!planId) return res.status(404).json({ success: false, message: 'Meta no encontrada' });
+    const planId = await planDeObjetivo(objetivo_especifico_id);
+    if (!planId) return res.status(404).json({ success: false, message: 'Objetivo específico no encontrado' });
     const errorFormula = await validarFormulaEnPlan(formula, planId);
     if (errorFormula) return res.status(400).json({ success: false, message: errorFormula });
 
     const [r] = await db.query(
-      `INSERT INTO indicadores (meta_id,nombre,descripcion,formula,unidad_medida,linea_base,valor_meta,periodo_calculo)
+      `INSERT INTO indicadores (objetivo_especifico_id,nombre,descripcion,formula,unidad_medida,linea_base,valor_meta,periodo_calculo)
        VALUES (?,?,?,?,?,?,?,?)`,
-      [meta_id, nombre, descripcion, formula, unidad_medida, linea_base, valor_meta, periodo_calculo]
+      [objetivo_especifico_id, nombre, descripcion, formula, unidad_medida, linea_base, valor_meta, periodo_calculo]
     );
     res.status(201).json({ success: true, message: 'Indicador creado', id: r.insertId });
   } catch (err) {
@@ -112,17 +108,33 @@ const update = async (req, res) => {
     const { nombre, descripcion, formula, unidad_medida, linea_base,
             valor_meta, periodo_calculo, activo } = req.body;
 
-    const [actual] = await db.query('SELECT meta_id FROM indicadores WHERE id = ?', [req.params.id]);
+    const [actual] = await db.query(
+      'SELECT objetivo_especifico_id, activo FROM indicadores WHERE id = ?', [req.params.id]
+    );
     if (!actual.length) return res.status(404).json({ success: false, message: 'Indicador no encontrado' });
+
+    // Permite mover el indicador a otro objetivo específico, solo dentro del mismo plan
+    const planActual = await planDeObjetivo(actual[0].objetivo_especifico_id);
+    let oeId = actual[0].objetivo_especifico_id;
+    const nuevoOe = req.body.objetivo_especifico_id;
+    if (nuevoOe && Number(nuevoOe) !== oeId) {
+      const planNuevo = await planDeObjetivo(nuevoOe);
+      if (!planNuevo) return res.status(404).json({ success: false, message: 'Objetivo específico no encontrado' });
+      if (planActual && planNuevo !== planActual)
+        return res.status(400).json({ success: false, message: 'No se puede mover el indicador a un objetivo de otro plan' });
+      oeId = Number(nuevoOe);
+    }
+
     if (formula !== undefined) {
-      const errorFormula = await validarFormulaEnPlan(formula, await planDeMeta(actual[0].meta_id));
+      const errorFormula = await validarFormulaEnPlan(formula, planActual);
       if (errorFormula) return res.status(400).json({ success: false, message: errorFormula });
     }
 
     await db.query(
-      `UPDATE indicadores SET nombre=?,descripcion=?,formula=?,unidad_medida=?,
+      `UPDATE indicadores SET objetivo_especifico_id=?,nombre=?,descripcion=?,formula=?,unidad_medida=?,
                               linea_base=?,valor_meta=?,periodo_calculo=?,activo=? WHERE id=?`,
-      [nombre, descripcion, formula, unidad_medida, linea_base, valor_meta, periodo_calculo, activo, req.params.id]
+      [oeId, nombre, descripcion, formula, unidad_medida, linea_base, valor_meta, periodo_calculo,
+       activo ?? actual[0].activo, req.params.id]
     );
     res.json({ success: true, message: 'Indicador actualizado' });
   } catch (err) {
@@ -147,8 +159,7 @@ const recalculate = async (req, res) => {
     const [indRows] = await db.query(
       `SELECT i.*, ae.plan_id
        FROM indicadores i
-       JOIN metas m ON m.id = i.meta_id
-       JOIN objetivos_especificos oe ON oe.id = m.objetivo_especifico_id
+       JOIN objetivos_especificos oe ON oe.id = i.objetivo_especifico_id
        JOIN objetivos_generales   og ON og.id = oe.objetivo_general_id
        JOIN areas_estrategicas    ae ON ae.id = og.area_id
        WHERE i.id = ?`, [indId]

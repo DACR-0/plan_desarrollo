@@ -26,14 +26,14 @@ export default function Indicadores() {
   // Modal crear/editar
   const [modal,  setModal]  = useState(false);
   const [editing,setEditing]= useState(null);
-  const [form,   setForm]   = useState({ meta_id:'', nombre:'', formula:'', unidad_medida:'', linea_base:0, valor_meta:'', periodo_calculo:'anual', descripcion:'' });
+  const [form,   setForm]   = useState({ objetivo_especifico_id:'', nombre:'', formula:'', unidad_medida:'', linea_base:0, valor_meta:'', periodo_calculo:'anual', descripcion:'' });
 
   // Modal historial
   const [histModal, setHistModal] = useState(false);
   const [historico, setHistorico] = useState([]);
 
   // Listas para select
-  const [metas,    setMetas]    = useState([]);
+  const [objetivos, setObjetivos] = useState([]); // objetivos específicos del plan
   const [varsPlan, setVarsPlan] = useState([]); // variables disponibles del plan
 
   useEffect(() => { if (planId) fetchData(); }, [planId]);
@@ -42,11 +42,11 @@ export default function Indicadores() {
     setLoading(true);
     Promise.all([
       api.get(`/indicadores?plan_id=${planId}`),
-      api.get(`/metas?plan_id=${planId}`),
+      api.get(`/objetivos/especificos?plan_id=${planId}`),
       api.get(`/variables?plan_id=${planId}`),
     ]).then(([r1, r2, r3]) => {
       setItems(r1.data.data);
-      setMetas(r2.data.data);
+      setObjetivos(r2.data.data);
       setVarsPlan(r3.data.data);
     }).catch(() => toast.error('Error cargando datos'))
       .finally(() => setLoading(false));
@@ -54,13 +54,13 @@ export default function Indicadores() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ meta_id:'', nombre:'', formula:'', unidad_medida:'', linea_base:0, valor_meta:'', periodo_calculo:'anual', descripcion:'' });
+    setForm({ objetivo_especifico_id:'', nombre:'', formula:'', unidad_medida:'', linea_base:0, valor_meta:'', periodo_calculo:'anual', descripcion:'' });
     setModal(true);
   };
 
   const openEdit = ind => {
     setEditing(ind);
-    setForm({ meta_id: ind.meta_id, nombre: ind.nombre, formula: ind.formula, unidad_medida: ind.unidad_medida || '', linea_base: ind.linea_base, valor_meta: ind.valor_meta, periodo_calculo: ind.periodo_calculo || 'anual', descripcion: ind.descripcion || '' });
+    setForm({ objetivo_especifico_id: ind.objetivo_especifico_id || '', nombre: ind.nombre, formula: ind.formula, unidad_medida: ind.unidad_medida || '', linea_base: ind.linea_base, valor_meta: ind.valor_meta, periodo_calculo: ind.periodo_calculo || 'anual', descripcion: ind.descripcion || '' });
     setModal(true);
   };
 
@@ -154,7 +154,9 @@ export default function Indicadores() {
                       <span className="badge-blue">{ind.area_nombre}</span>
                     </div>
                     <h3 className="font-medium text-gray-900 text-sm">{ind.nombre}</h3>
-                    <p className="text-xs text-gray-400 mt-0.5">Meta: {ind.meta_nombre}</p>
+                    <p className="text-xs text-gray-400 mt-0.5">
+                      Obj. específico: {ind.obj_especifico_codigo ? `${ind.obj_especifico_codigo} – ` : ''}{ind.obj_especifico_nombre}
+                    </p>
                   </div>
                   <div className="flex items-center gap-1 flex-shrink-0">
                     {isAdmin() && (
@@ -216,11 +218,20 @@ export default function Indicadores() {
       <Modal open={modal} onClose={() => setModal(false)} title={editing ? 'Editar Indicador' : 'Nuevo Indicador'} size="lg">
         <form onSubmit={handleSave} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Meta asociada *</label>
-            <select required className="input-field" value={form.meta_id} onChange={e => setForm(p => ({ ...p, meta_id: e.target.value }))}>
-              <option value="">Seleccionar meta...</option>
-              {metas.map(m => <option key={m.id} value={m.id}>{m.codigo} – {m.nombre}</option>)}
+            <label className="block text-sm font-medium text-gray-700 mb-1">Objetivo específico *</label>
+            <select required className="input-field" value={form.objetivo_especifico_id} onChange={e => setForm(p => ({ ...p, objetivo_especifico_id: e.target.value }))}>
+              <option value="">Seleccionar objetivo específico...</option>
+              {[...new Set(objetivos.map(o => o.area_nombre))].map(area => (
+                <optgroup key={area} label={area}>
+                  {objetivos.filter(o => o.area_nombre === area).map(o => (
+                    <option key={o.id} value={o.id}>{o.codigo ? `${o.codigo} – ` : ''}{o.nombre}</option>
+                  ))}
+                </optgroup>
+              ))}
             </select>
+            {!objetivos.length && (
+              <p className="text-xs text-amber-600 mt-1">Este plan no tiene objetivos específicos. Créalos primero en Estructura.</p>
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Nombre del indicador *</label>

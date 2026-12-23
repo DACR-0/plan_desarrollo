@@ -63,4 +63,8 @@ router.put('/:id/lider/rechazar', requireRole('lider_area'), ctrl.rechazarLider)
 router.put('/:id/aprobar',  requireAdmin, ctrl.aprobar);
 router.put('/:id/rechazar', requireAdmin, ctrl.rechazar);
 
+// Subsanación de solicitudes rechazadas por el administrador – encargado o líder del área
+router.put('/:id/subsanar', requireRole('area_estrategica', 'lider_area'), subirDocumentos, ctrl.subsanar);
+router.put('/:id/desistir', requireRole('area_estrategica', 'lider_area'), ctrl.desistir);
+
 module.exports = router;

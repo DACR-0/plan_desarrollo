@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const plantilla = require('../utils/plantillaPlan');
 
 /**
  * Tipos de plan. Ambos pueden estar vigentes en paralelo (uno por tipo):
@@ -152,22 +153,11 @@ const getEstructura = async (req, res) => {
           'SELECT * FROM objetivos_especificos WHERE objetivo_general_id = ? AND activo = TRUE ORDER BY orden', [og.id]
         );
         for (const oe of oes) {
-          const [metas] = await db.query(
-            'SELECT * FROM metas WHERE objetivo_especifico_id = ? AND activo = TRUE ORDER BY orden', [oe.id]
+          // Los indicadores cuelgan directamente del objetivo específico
+          const [indicadores] = await db.query(
+            'SELECT * FROM indicadores WHERE objetivo_especifico_id = ? AND activo = TRUE ORDER BY id', [oe.id]
           );
-          for (const meta of metas) {
-            const [indicadores] = await db.query(
-              'SELECT * FROM indicadores WHERE meta_id = ? AND activo = TRUE', [meta.id]
-            );
-            for (const ind of indicadores) {
-              const [vars] = await db.query(
-                'SELECT * FROM variables WHERE indicador_id = ? AND activo = TRUE', [ind.id]
-              );
-              ind.variables = vars;
-            }
-            meta.indicadores = indicadores;
-          }
-          oe.metas = metas;
+          oe.indicadores = indicadores;
         }
         og.objetivos_especificos = oes;
       }
@@ -192,8 +182,7 @@ const getDashboard = async (req, res) => {
        FROM areas_estrategicas ae
        JOIN objetivos_generales   og ON og.area_id = ae.id
        JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-       JOIN metas                  m ON m.objetivo_especifico_id = oe.id
-       JOIN indicadores             i ON i.meta_id = m.id
+       JOIN indicadores             i ON i.objetivo_especifico_id = oe.id
        WHERE ae.plan_id = ? AND ae.activo = TRUE AND i.activo = TRUE
        GROUP BY ae.id, ae.codigo, ae.nombre
        ORDER BY ae.orden`, [planId]
@@ -204,14 +193,12 @@ const getDashboard = async (req, res) => {
          COUNT(DISTINCT ae.id) AS total_areas,
          COUNT(DISTINCT og.id) AS total_obj_generales,
          COUNT(DISTINCT oe.id) AS total_obj_especificos,
-         COUNT(DISTINCT m.id)  AS total_metas,
          COUNT(DISTINCT i.id)  AS total_indicadores,
          ROUND(AVG(i.porcentaje_cumplimiento),2) AS avance_global
        FROM areas_estrategicas ae
        JOIN objetivos_generales   og ON og.area_id = ae.id
        JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-       JOIN metas                  m ON m.objetivo_especifico_id = oe.id
-       JOIN indicadores             i ON i.meta_id = m.id
+       JOIN indicadores             i ON i.objetivo_especifico_id = oe.id
        WHERE ae.plan_id = ? AND ae.activo = TRUE AND i.activo = TRUE`, [planId]
     );
 
@@ -223,8 +210,7 @@ const getDashboard = async (req, res) => {
        FROM areas_estrategicas ae
        JOIN objetivos_generales   og ON og.area_id = ae.id
        JOIN objetivos_especificos oe ON oe.objetivo_general_id = og.id
-       JOIN metas                  m ON m.objetivo_especifico_id = oe.id
-       JOIN indicadores             i ON i.meta_id = m.id
+       JOIN indicadores             i ON i.objetivo_especifico_id = oe.id
        WHERE ae.plan_id = ? AND ae.activo = TRUE AND i.activo = TRUE`, [planId]
     );
 
@@ -242,4 +228,80 @@ const getDashboard = async (req, res) => {
   }
 };
 
-module.exports = { getAll, getById, create, update, remove, activar, getEstructura, getDashboard };
+// ── Plantilla Excel: descarga, exportación e importación ──────────
+
+const enviarExcel = (res, buffer, nombre) => {
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+  res.send(Buffer.from(buffer));
+};
+
+/** Plantilla vacía (?ejemplo=1 → con datos de ejemplo) */
+const descargarPlantilla = async (req, res) => {
+  try {
+    const ejemplo = req.query.ejemplo === '1';
+    const buffer = await plantilla.generarPlantilla(ejemplo ? plantilla.EJEMPLO : null);
+    enviarExcel(res, buffer, ejemplo ? 'plantilla_plan_ejemplo.xlsx' : 'plantilla_plan.xlsx');
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error generando la plantilla' });
+  }
+};
+
+/** Exporta un plan existente en formato de plantilla (para copiarlo o reutilizarlo) */
+const exportarPlantilla = async (req, res) => {
+  try {
+    const datos = await plantilla.datosDePlan(req.params.id);
+    if (!datos) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
+    const buffer = await plantilla.generarPlantilla(datos);
+    const nombre = datos.plan.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\w-]+/g, '_').slice(0, 60);
+    enviarExcel(res, buffer, `plantilla_${nombre}.xlsx`);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error exportando el plan' });
+  }
+};
+
+/**
+ * Importa un plan completo desde la plantilla.
+ * Con simular=1 solo valida y devuelve el resumen y los errores, sin guardar.
+ * Si hay cualquier error no se guarda nada.
+ */
+const importarPlantilla = async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Adjunte el archivo Excel de la plantilla' });
+
+    const r = await plantilla.leerPlantilla(req.file.buffer);
+    const simular = req.query.simular === '1' || req.body.simular === 'true';
+
+    if (r.errores.length)
+      return res.status(422).json({
+        success: false,
+        message: `El archivo tiene ${r.errores.length}${r.errores.length >= 200 ? '+' : ''} error(es). Corríjalos y vuelva a intentarlo; no se guardó nada.`,
+        errores: r.errores, avisos: r.avisos, resumen: r.resumen,
+      });
+
+    if (simular)
+      return res.json({
+        success: true, simulado: true,
+        message: 'El archivo es válido y está listo para importarse',
+        avisos: r.avisos, resumen: r.resumen,
+      });
+
+    const planId = await plantilla.importarPlan(r.datos, req.user.id);
+    res.status(201).json({
+      success: true, id: planId,
+      message: `Plan "${r.resumen.plan}" importado. Revíselo y márquelo como vigente cuando esté listo.`,
+      avisos: r.avisos, resumen: r.resumen,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error importando el plan; no se guardó nada' });
+  }
+};
+
+module.exports = {
+  getAll, getById, create, update, remove, activar, getEstructura, getDashboard,
+  descargarPlantilla, exportarPlantilla, importarPlantilla,
+};

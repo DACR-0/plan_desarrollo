@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import {
   BookCopy, CheckCircle2, Circle, Edit, Trash2, Plus, CalendarRange, Zap, ArrowRightCircle, Info,
+  FileSpreadsheet, FileDown,
 } from 'lucide-react';
 import { usePlan } from '../context/PlanContext';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
+import ImportarPlanModal, { descargarArchivo } from '../components/ImportarPlanModal';
 import { TIPO_PLAN, TIPOS_PLAN, tipoDe } from '../utils/planes';
 
 const anioActual = new Date().getFullYear();
@@ -30,6 +32,7 @@ export default function Planes() {
   const [form,       setForm]       = useState(formPorTipo('desarrollo'));
   const [saving,     setSaving]     = useState(false);
   const [activating, setActivating] = useState(null);
+  const [importar,   setImportar]   = useState(false);
 
   const openCreate = tipo => {
     setEditing(null);
@@ -106,6 +109,17 @@ export default function Planes() {
     }
   };
 
+  const despuesDeImportar = async id => {
+    setImportar(false);
+    await fetchPlanes();
+    seleccionarPlan(id);
+  };
+
+  const exportar = plan => {
+    const nombre = plan.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').slice(0, 60);
+    descargarArchivo(`/planes/${plan.id}/plantilla`, `plantilla_${nombre}.xlsx`);
+  };
+
   const trabajarEn = plan => {
     seleccionarPlan(plan.id);
     toast.success(`Trabajando en: ${plan.nombre}`, { icon: '🔁' });
@@ -148,6 +162,13 @@ export default function Planes() {
 
           {admin && (
             <div className="flex gap-1 flex-shrink-0">
+              <button
+                onClick={() => exportar(plan)}
+                className="p-1.5 text-gray-400 hover:text-green-700 hover:bg-green-50 rounded-lg"
+                title="Exportar a plantilla Excel (para copiarlo o reutilizarlo)"
+              >
+                <FileDown size={14} />
+              </button>
               <button
                 onClick={() => openEdit(plan)}
                 className="p-1.5 text-gray-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg"
@@ -221,6 +242,11 @@ export default function Planes() {
             estructura, indicadores, variables y períodos.
           </p>
         </div>
+        {admin && (
+          <button onClick={() => setImportar(true)} className="btn-primary flex-shrink-0">
+            <FileSpreadsheet size={16} /> Cargar plan desde Excel
+          </button>
+        )}
       </div>
 
       <div className="px-4 py-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-700 flex gap-2">
@@ -267,6 +293,10 @@ export default function Planes() {
           </section>
         );
       })}
+
+      {admin && (
+        <ImportarPlanModal open={importar} onClose={() => setImportar(false)} onImportado={despuesDeImportar} />
+      )}
 
       <Modal
         open={modal}

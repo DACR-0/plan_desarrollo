@@ -10,6 +10,7 @@ router.get('/mis-areas', ctrl.getMisAreas);
 
 // Gestión de usuarios – solo admin
 router.use(requireAdmin);
+router.get ('/exportar', require('../controllers/listados.controller').exportarUsuarios);
 router.get ('/',      ctrl.getAll);
 router.post('/',      ctrl.create);
 router.get ('/:id',   ctrl.getById);

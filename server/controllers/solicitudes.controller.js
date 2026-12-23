@@ -2,12 +2,20 @@ const db   = require('../config/db');
 const fs   = require('fs');
 const path = require('path');
 const { evaluateFormula, calculateCompliance } = require('../utils/formulaEngine');
+const notificador = require('../utils/notificador');
 
 const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
 
 /**
  * Flujo:  pendiente_lider ──(líder aprueba)──▶ pendiente_admin ──(admin aprueba)──▶ aprobada_aplicada
  *               └──(líder rechaza)──▶ rechazada_lider     └──(admin rechaza)──▶ rechazada_admin
+ *
+ * Subsanación: si el administrador rechaza permitiendo subsanar (permite_subsanar),
+ * el encargado o el líder del área pueden corregir valor, justificación y documentos
+ * y reenviarla:
+ *     rechazada_admin ──(encargado subsana)──▶ pendiente_lider  (el líder vuelve a revisar)
+ *     rechazada_admin ──(líder subsana)──────▶ pendiente_admin  (su corrección cuenta como revisión)
+ * o decidir no subsanarla (desistir): el rechazo queda definitivo.
  */
 const ESTADOS = {
   PENDIENTE_LIDER:   'pendiente_lider',
@@ -107,8 +115,7 @@ const recalcularIndicadores = async (conn, planId, periodoNombre) => {
 
   const [inds] = await conn.query(
     `SELECT i.* FROM indicadores i
-     JOIN metas                  m  ON m.id  = i.meta_id
-     JOIN objetivos_especificos  oe ON oe.id = m.objetivo_especifico_id
+     JOIN objetivos_especificos  oe ON oe.id = i.objetivo_especifico_id
      JOIN objetivos_generales    og ON og.id = oe.objetivo_general_id
      JOIN areas_estrategicas     ae ON ae.id = og.area_id
      WHERE ae.plan_id = ? AND i.activo = TRUE`,
@@ -337,6 +344,30 @@ const create = async (req, res) => {
   }
 };
 
+/** Ids de los usuarios activos con un cargo en el área (encargado | lider) */
+const usuariosDelArea = async (conn, areaId, rolArea) => {
+  if (!areaId) return [];
+  const [rows] = await conn.query(
+    `SELECT ua.usuario_id FROM usuario_area ua
+     JOIN usuarios u ON u.id = ua.usuario_id AND u.activo = TRUE
+     WHERE ua.area_id = ? AND ua.rol_area = ?`,
+    [areaId, rolArea]
+  );
+  return rows.map(r => r.usuario_id);
+};
+
+/** Datos de la solicitud para los textos de las notificaciones */
+const resumenSolicitud = async (conn, id) => {
+  const [rows] = await conn.query(
+    `SELECT sc.id, sc.area_id, sc.usuario_id, sc.valor_propuesto, v.nombre AS variable_nombre,
+            ps.plan_id, ps.nombre AS periodo_nombre
+     FROM solicitudes_cambio sc
+     JOIN variables v ON v.id = sc.variable_id
+     JOIN periodos_seguimiento ps ON ps.id = sc.periodo_id
+     WHERE sc.id = ?`, [id]);
+  return rows[0];
+};
+
 // ── Revisión del líder ──────────────────────────────────────────
 
 const resolverLider = aprueba => async (req, res) => {
@@ -499,6 +530,7 @@ const aprobar = async (req, res) => {
 
 const rechazar = async (req, res) => {
   const { observacion } = req.body;
+  const permiteSubsanar = !(req.body.permite_subsanar === false || req.body.permite_subsanar === 'false');
   if (!observacion?.trim())
     return res.status(400).json({ success: false, message: 'La observación es requerida para rechazar' });
 
@@ -522,9 +554,9 @@ const rechazar = async (req, res) => {
 
     await conn.query(
       `UPDATE solicitudes_cambio
-       SET estado = ?, aprobado_por = ?, observacion_admin = ?, fecha_resolucion = NOW()
+       SET estado = ?, aprobado_por = ?, observacion_admin = ?, fecha_resolucion = NOW(), permite_subsanar = ?
        WHERE id = ? AND estado = ?`,
-      [ESTADOS.RECHAZADA_ADMIN, req.user.id, observacion.trim(), sol.id, ESTADOS.PENDIENTE_ADMIN]
+      [ESTADOS.RECHAZADA_ADMIN, req.user.id, observacion.trim(), permiteSubsanar, sol.id, ESTADOS.PENDIENTE_ADMIN]
     );
 
     await registrarHistorial(conn, {
@@ -534,10 +566,207 @@ const rechazar = async (req, res) => {
       estadoNuevo:    ESTADOS.RECHAZADA_ADMIN,
       user:           req.user,
       observacion:    observacion.trim(),
+      detalle:        { permite_subsanar: permiteSubsanar },
     });
 
     await conn.commit();
-    res.json({ success: true, message: 'Solicitud rechazada' });
+
+    // Aviso al encargado (solicitante y encargado actual) y al líder del área
+    try {
+    const info = await resumenSolicitud(db, sol.id);
+    const destinatarios = [
+      sol.usuario_id,
+      ...(await usuariosDelArea(db, sol.area_id, 'encargado')),
+      ...(await usuariosDelArea(db, sol.area_id, 'lider')),
+    ];
+    notificador.notificarSeguro({
+      titulo:  `Solicitud #${sol.id} rechazada${permiteSubsanar ? ': puede subsanarse' : ''}`,
+      mensaje: `El administrador rechazó la solicitud de cambio de "${info.variable_nombre}" (${info.periodo_nombre}).\n\n`
+             + `Motivo: ${observacion.trim()}\n\n`
+             + (permiteSubsanar
+                 ? 'El encargado o el líder del área pueden corregir lo enviado y volver a enviarla desde Solicitudes de cambio.'
+                 : 'El rechazo es definitivo: no se permite subsanar esta solicitud.'),
+      enlace: '/solicitudes', planId: info.plan_id, usuarioIds: destinatarios, creadoPor: req.user.id,
+    });
+    } catch (e) { console.error('🔔  Aviso de rechazo:', e.message); }
+
+    res.json({
+      success: true,
+      message: permiteSubsanar ? 'Solicitud rechazada. El área puede subsanarla y reenviarla.' : 'Solicitud rechazada de forma definitiva',
+    });
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error interno' });
+  } finally {
+    conn.release();
+  }
+};
+
+// ── Subsanación (encargado o líder del área) ────────────────────
+
+/**
+ * Corrige una solicitud rechazada por el administrador y la reenvía.
+ * Body (multipart): valor_propuesto, justificacion, observacion (qué se corrigió),
+ * quitar_adjuntos (JSON con ids de documentos a retirar), documentos (nuevos archivos).
+ */
+const subsanar = async (req, res) => {
+  const files = req.files || [];
+  const fallar = (status, message) => {
+    limpiarArchivos(files);
+    return res.status(status).json({ success: false, message });
+  };
+
+  const esLider = req.user.rol === 'lider_area';
+  const { valor_propuesto, justificacion, observacion } = req.body;
+  if (valor_propuesto === undefined || valor_propuesto === '' || !Number.isFinite(Number(valor_propuesto)))
+    return fallar(400, 'El valor propuesto debe ser numérico');
+  if (!justificacion?.trim()) return fallar(400, 'La justificación es requerida');
+  if (!observacion?.trim())   return fallar(400, 'Describa qué se corrigió');
+
+  let quitar = [];
+  try { quitar = JSON.parse(req.body.quitar_adjuntos || '[]').map(Number).filter(Number.isFinite); }
+  catch { return fallar(400, 'Lista de documentos a retirar inválida'); }
+
+  const conn = await db.getConnection();
+  const cancelar = async (status, message) => { await conn.rollback().catch(() => {}); return fallar(status, message); };
+  let archivosRetirados = [];
+  try {
+    await conn.beginTransaction();
+
+    const [rows] = await conn.query('SELECT * FROM solicitudes_cambio WHERE id = ? FOR UPDATE', [req.params.id]);
+    const sol = rows[0];
+    if (!sol || !(await tieneAsignacion(conn, req.user.id, sol.area_id, esLider ? 'lider' : 'encargado')))
+      return cancelar(404, 'Solicitud no encontrada');
+    if (sol.estado !== ESTADOS.RECHAZADA_ADMIN)
+      return cancelar(409, 'Solo se pueden subsanar solicitudes rechazadas por el administrador');
+    if (!sol.permite_subsanar)
+      return cancelar(409, 'Esta solicitud no admite subsanación (el rechazo es definitivo)');
+
+    const [vars] = await conn.query('SELECT * FROM variables WHERE id = ? FOR UPDATE', [sol.variable_id]);
+    const variable = vars[0];
+    if (!variable || !variable.activo)
+      return cancelar(409, 'La variable ya no está activa');
+    if (variable.area_id !== sol.area_id)
+      return cancelar(409, 'La variable cambió de área; registre una nueva solicitud');
+
+    const [enCurso] = await conn.query(
+      'SELECT id FROM solicitudes_cambio WHERE periodo_id = ? AND variable_id = ? AND estado IN (?,?) AND id <> ?',
+      [sol.periodo_id, sol.variable_id, ESTADOS.PENDIENTE_LIDER, ESTADOS.PENDIENTE_ADMIN, sol.id]
+    );
+    if (enCurso.length)
+      return cancelar(409, `Ya hay otra solicitud en trámite para esta variable (#${enCurso[0].id})`);
+
+    if (!esLider && !(await usuariosDelArea(conn, sol.area_id, 'lider')).length)
+      return cancelar(409, 'El área no tiene un líder asignado. Contacte al administrador.');
+
+    // Documentos: los que quedan + los nuevos (al menos uno)
+    const [adjuntos] = await conn.query('SELECT * FROM solicitud_adjuntos WHERE solicitud_id = ?', [sol.id]);
+    const retirar = adjuntos.filter(a => quitar.includes(a.id));
+    if (adjuntos.length - retirar.length + files.length < 1)
+      return cancelar(400, 'Debe quedar al menos un documento soporte');
+
+    const nuevoEstado = esLider ? ESTADOS.PENDIENTE_ADMIN : ESTADOS.PENDIENTE_LIDER;
+    await conn.query(
+      `UPDATE solicitudes_cambio
+       SET estado = ?, valor_anterior = ?, valor_propuesto = ?, justificacion = ?,
+           aprobado_por = NULL, observacion_admin = NULL, fecha_resolucion = NULL,
+           lider_id = ?, observacion_lider = ?, fecha_revision_lider = ${esLider ? 'NOW()' : 'NULL'},
+           subsanaciones = subsanaciones + 1
+       WHERE id = ? AND estado = ?`,
+      [nuevoEstado, variable.valor_actual, valor_propuesto, justificacion.trim(),
+       esLider ? req.user.id : null, esLider ? observacion.trim() : null,
+       sol.id, ESTADOS.RECHAZADA_ADMIN]
+    );
+
+    if (retirar.length)
+      await conn.query('DELETE FROM solicitud_adjuntos WHERE id IN (?)', [retirar.map(a => a.id)]);
+    for (const f of files) {
+      await conn.query(
+        `INSERT INTO solicitud_adjuntos
+           (solicitud_id, archivo_url, nombre_original, mime_type, tamano_bytes, subido_por)
+         VALUES (?,?,?,?,?,?)`,
+        [sol.id, f.filename, f.originalname, f.mimetype, f.size, req.user.id]
+      );
+    }
+
+    await registrarHistorial(conn, {
+      solicitudId:    sol.id,
+      accion:         'subsanada',
+      estadoAnterior: sol.estado,
+      estadoNuevo:    nuevoEstado,
+      user:           req.user,
+      observacion:    observacion.trim(),
+      detalle: {
+        valor_propuesto_anterior: Number(sol.valor_propuesto),
+        valor_propuesto:          Number(valor_propuesto),
+        justificacion_modificada: justificacion.trim() !== (sol.justificacion || '').trim(),
+        adjuntos_agregados:       files.map(f => f.originalname),
+        adjuntos_retirados:       retirar.map(a => a.nombre_original),
+        enviada_a:                esLider ? 'administrador' : 'lider',
+      },
+    });
+
+    await conn.commit();
+    archivosRetirados = retirar.map(a => path.join(UPLOADS_DIR, path.basename(a.archivo_url)));
+    archivosRetirados.forEach(f => fs.unlink(f, () => {}));
+
+    // Aviso a quien sigue en el flujo
+    try {
+    const info = await resumenSolicitud(db, sol.id);
+    notificador.notificarSeguro({
+      titulo:  `Solicitud #${sol.id} subsanada: pendiente de ${esLider ? 'aprobación' : 'revisión'}`,
+      mensaje: `${req.user.nombre || 'El área'} corrigió la solicitud de cambio de "${info.variable_nombre}" (${info.periodo_nombre}) `
+             + `y la reenvió.\n\nQué se corrigió: ${observacion.trim()}`,
+      enlace: '/solicitudes', planId: info.plan_id, creadoPor: req.user.id,
+      ...(esLider ? { roles: ['admin'] } : { usuarioIds: await usuariosDelArea(db, sol.area_id, 'lider') }),
+    });
+    } catch (e) { console.error('🔔  Aviso de subsanación:', e.message); }
+
+    res.json({
+      success: true,
+      message: esLider
+        ? 'Solicitud corregida y reenviada al administrador.'
+        : 'Solicitud corregida y reenviada. Queda pendiente de revisión del líder.',
+    });
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    limpiarArchivos(files);
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Error interno' });
+  } finally {
+    conn.release();
+  }
+};
+
+/** El encargado o el líder deciden no subsanar: el rechazo queda definitivo */
+const desistir = async (req, res) => {
+  const esLider = req.user.rol === 'lider_area';
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query('SELECT * FROM solicitudes_cambio WHERE id = ? FOR UPDATE', [req.params.id]);
+    const sol = rows[0];
+    if (!sol || !(await tieneAsignacion(conn, req.user.id, sol.area_id, esLider ? 'lider' : 'encargado'))) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: 'Solicitud no encontrada' });
+    }
+    if (sol.estado !== ESTADOS.RECHAZADA_ADMIN || !sol.permite_subsanar) {
+      await conn.rollback();
+      return res.status(409).json({ success: false, message: 'La solicitud no está pendiente de subsanación' });
+    }
+
+    await conn.query('UPDATE solicitudes_cambio SET permite_subsanar = FALSE WHERE id = ?', [sol.id]);
+    await registrarHistorial(conn, {
+      solicitudId:    sol.id,
+      accion:         'desistida',
+      estadoAnterior: sol.estado,
+      estadoNuevo:    sol.estado,
+      user:           req.user,
+      observacion:    req.body.observacion?.trim(),
+    });
+    await conn.commit();
+    res.json({ success: true, message: 'Se decidió no subsanar: el rechazo queda definitivo' });
   } catch (err) {
     await conn.rollback().catch(() => {});
     console.error(err);
@@ -551,5 +780,5 @@ module.exports = {
   getAll, getById, descargarAdjunto, create,
   aprobarLider:  resolverLider(true),
   rechazarLider: resolverLider(false),
-  aprobar, rechazar,
+  aprobar, rechazar, subsanar, desistir,
 };

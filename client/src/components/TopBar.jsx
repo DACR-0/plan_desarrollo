@@ -16,7 +16,6 @@ const titles = {
   '/dashboard':   'Dashboard',
   '/estructura':  'Estructura del Plan',
   '/indicadores': 'Indicadores',
-  '/metas':       'Metas',
   '/variables':   'Variables',
   '/reportes':    'Reportes',
   '/usuarios':    'Gestión de Usuarios',

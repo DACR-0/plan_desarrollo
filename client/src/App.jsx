@@ -8,7 +8,6 @@ import Planes       from './pages/Planes';
 import Dashboard    from './pages/Dashboard';
 import Estructura   from './pages/Estructura';
 import Indicadores  from './pages/Indicadores';
-import Metas        from './pages/Metas';
 import Variables    from './pages/Variables';
 import Reportes     from './pages/Reportes';
 import Usuarios     from './pages/Usuarios';
@@ -57,7 +56,6 @@ export default function App() {
           <Route path="dashboard"   element={<Dashboard />} />
           <Route path="estructura"  element={<Estructura />} />
           <Route path="indicadores" element={<Indicadores />} />
-          <Route path="metas"       element={<Metas />} />
           <Route path="variables"   element={<Variables />} />
           <Route path="reportes"    element={<Reportes />} />
           <Route path="informe-final" element={<InformesFinales />} />

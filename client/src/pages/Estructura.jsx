@@ -18,14 +18,14 @@ const DEFAULT_FORMS = {
   area: { nombre: '', codigo: '', descripcion: '', orden: 1 },
   og:   { nombre: '', codigo: '', descripcion: '', orden: 1 },
   oe:   { nombre: '', codigo: '', descripcion: '', orden: 1 },
-  meta: { nombre: '', codigo: '', descripcion: '', linea_base: 0, valor_meta: '', unidad_medida: '', anio_meta: new Date().getFullYear() },
+  ind:  { nombre: '', descripcion: '', formula: '', unidad_medida: '', linea_base: 0, valor_meta: '', periodo_calculo: 'anual' },
 };
 
 const TITLES = {
   area: 'Nueva Área Estratégica',
   og:   'Nuevo Objetivo General',
   oe:   'Nuevo Objetivo Específico',
-  meta: 'Nueva Meta',
+  ind:  'Nuevo Indicador',
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -38,14 +38,13 @@ function TreeNode({ node, level = 0, type, children, badge, avance, forceOpen, f
     if (forceVersion > 0) setOpen(forceOpen);
   }, [forceVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const icons  = { area: Layers, og: BookOpen, oe: Target, meta: BarChart3 };
+  const icons  = { area: Layers, og: BookOpen, oe: Target };
   const colors = {
     area: 'text-primary-700 bg-primary-50 border-primary-200',
     og:   'text-purple-700  bg-purple-50  border-purple-200',
     oe:   'text-orange-700  bg-orange-50  border-orange-200',
-    meta: 'text-green-700   bg-green-50   border-green-200',
   };
-  const addTitles = { area: 'Nuevo Objetivo General', og: 'Nuevo Objetivo Específico', oe: 'Nueva Meta' };
+  const addTitles = { area: 'Nuevo Objetivo General', og: 'Nuevo Objetivo Específico', oe: 'Nuevo Indicador' };
   const Icon = icons[type] || Layers;
 
   return (
@@ -73,7 +72,7 @@ function TreeNode({ node, level = 0, type, children, badge, avance, forceOpen, f
           </div>
         )}
         {/* Botón "+" solo para admin y en nodos que tienen hijos (area, og, oe) */}
-        {adminMode && onAdd && type !== 'meta' && (
+        {adminMode && onAdd && (
           <button
             title={addTitles[type]}
             onClick={e => { e.stopPropagation(); onAdd(); }}
@@ -118,10 +117,11 @@ export default function Estructura() {
   const [force, setForce] = useState({ open: true, v: 0 });
 
   // ── Modal único para crear cualquier elemento ──────────────
-  // modal = null | { type: 'area'|'og'|'oe'|'meta', parentId, parentLabel }
+  // modal = null | { type: 'area'|'og'|'oe'|'ind', parentId, parentLabel }
   const [modal,  setModal]  = useState(null);
   const [form,   setForm]   = useState({});
   const [saving, setSaving] = useState(false);
+  const [variables, setVariables] = useState([]); // variables del plan, para armar fórmulas
 
   // Sigue al plan seleccionado en la barra lateral
   useEffect(() => { if (planId) fetchAll(); }, [planId]);
@@ -129,8 +129,12 @@ export default function Estructura() {
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const r = await api.get(`/planes/${planId}/estructura`);
+      const [r, rv] = await Promise.all([
+        api.get(`/planes/${planId}/estructura`),
+        api.get(`/variables?plan_id=${planId}`),
+      ]);
       setAreas(r.data.data);
+      setVariables(rv.data.data || []);
     } catch { toast.error('Error cargando estructura'); }
     finally { setLoading(false); }
   };
@@ -157,13 +161,13 @@ export default function Estructura() {
         area: { ...form, plan_id: planId },
         og:   { ...form, area_id: parentId },
         oe:   { ...form, objetivo_general_id: parentId },
-        meta: { ...form, objetivo_especifico_id: parentId },
+        ind:  { ...form, objetivo_especifico_id: parentId },
       };
       const endpoints = {
         area: '/areas',
         og:   '/objetivos/generales',
         oe:   '/objetivos/especificos',
-        meta: '/metas',
+        ind:  '/indicadores',
       };
 
       await api.post(endpoints[type], payloads[type]);
@@ -178,28 +182,12 @@ export default function Estructura() {
   };
 
   // ── Cálculos de avance ────────────────────────────────────
-  const getAreaAvance = area => {
-    let all = [];
-    (area.objetivos_generales || []).forEach(og =>
-      (og.objetivos_especificos || []).forEach(oe =>
-        (oe.metas || []).forEach(m => all.push(...(m.indicadores || [])))
-      )
-    );
-    return calcAvance(all);
-  };
-  const getOgAvance = og => {
-    let all = [];
-    (og.objetivos_especificos || []).forEach(oe =>
-      (oe.metas || []).forEach(m => all.push(...(m.indicadores || [])))
-    );
-    return calcAvance(all);
-  };
-  const getOeAvance = oe => {
-    let all = [];
-    (oe.metas || []).forEach(m => all.push(...(m.indicadores || [])));
-    return calcAvance(all);
-  };
-  const getMetaAvance = meta => calcAvance(meta.indicadores || []);
+  // Los indicadores cuelgan directamente del objetivo específico
+  const indsDeOg   = og   => (og.objetivos_especificos || []).flatMap(oe => oe.indicadores || []);
+  const indsDeArea = area => (area.objetivos_generales || []).flatMap(indsDeOg);
+  const getAreaAvance = area => calcAvance(indsDeArea(area));
+  const getOgAvance   = og   => calcAvance(indsDeOg(og));
+  const getOeAvance   = oe   => calcAvance(oe.indicadores || []);
 
   // Props de fuerza globales
   const fp = { forceOpen: force.open, forceVersion: force.v };
@@ -267,42 +255,38 @@ export default function Estructura() {
                     <TreeNode
                       key={oe.id} node={oe} type="oe" badge={oe.codigo}
                       avance={getOeAvance(oe)} {...fp} adminMode={adminMode}
-                      onAdd={() => openCreate('meta', oe.id, oe.nombre)}
+                      onAdd={() => openCreate('ind', oe.id, oe.nombre)}
                     >
-                      {(oe.metas || []).map(meta => (
-                        <TreeNode
-                          key={meta.id} node={meta} type="meta" badge={meta.codigo}
-                          avance={getMetaAvance(meta)} {...fp} adminMode={adminMode}
-                        >
-                          {(meta.indicadores || []).map(ind => (
-                            <div key={ind.id} className="ml-5 p-2.5 bg-gray-50 border border-gray-200 rounded-lg">
-                              <div className="flex items-center gap-2">
-                                <BarChart3 size={12} className="text-gray-400 flex-shrink-0" />
-                                <p className="text-xs text-gray-700 font-medium flex-1 min-w-0 truncate">{ind.nombre}</p>
-                                <div className="flex items-center gap-2 flex-shrink-0">
-                                  <div className="w-16 hidden sm:block">
-                                    <ProgressBar value={ind.porcentaje_cumplimiento} size="sm" showLabel={false} />
-                                  </div>
-                                  <span className={`text-xs font-bold ${
-                                    ind.porcentaje_cumplimiento >= 90 ? 'text-green-600'
-                                    : ind.porcentaje_cumplimiento >= 50 ? 'text-yellow-600'
-                                    : 'text-red-600'}`}>
-                                    {ind.porcentaje_cumplimiento}%
-                                  </span>
-                                </div>
+                      {(oe.indicadores || []).map(ind => (
+                        <div key={ind.id} className="p-2.5 bg-gray-50 border border-gray-200 rounded-lg">
+                          <div className="flex items-center gap-2">
+                            <BarChart3 size={12} className="text-gray-400 flex-shrink-0" />
+                            <p className="text-xs text-gray-700 font-medium flex-1 min-w-0 truncate">{ind.nombre}</p>
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              <div className="w-16 hidden sm:block">
+                                <ProgressBar value={ind.porcentaje_cumplimiento} size="sm" showLabel={false} />
                               </div>
-                              <p className="text-xs text-gray-400 ml-5 mt-0.5 font-mono">{ind.formula}</p>
+                              <span className={`text-xs font-bold ${
+                                ind.porcentaje_cumplimiento >= 90 ? 'text-green-600'
+                                : ind.porcentaje_cumplimiento >= 50 ? 'text-yellow-600'
+                                : 'text-red-600'}`}>
+                                {ind.porcentaje_cumplimiento}%
+                              </span>
                             </div>
-                          ))}
-                        </TreeNode>
+                          </div>
+                          <p className="text-xs text-gray-400 ml-5 mt-0.5">
+                            <span className="font-mono">{ind.formula}</span>
+                            <span className="ml-2">· Meta: {ind.valor_meta}{ind.unidad_medida ? ` ${ind.unidad_medida}` : ''}</span>
+                          </p>
+                        </div>
                       ))}
-                      {/* Botón inline "Nueva Meta" al final de la lista de metas */}
+                      {/* Botón inline "Nuevo Indicador" al final de la lista de indicadores */}
                       {adminMode && (
                         <button
-                          onClick={() => openCreate('meta', oe.id, oe.nombre)}
-                          className="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs text-green-600 hover:bg-green-50 rounded-lg border border-dashed border-green-300 transition-colors"
+                          onClick={() => openCreate('ind', oe.id, oe.nombre)}
+                          className="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 rounded-lg border border-dashed border-gray-300 transition-colors"
                         >
-                          <Plus size={12} /> Nueva Meta
+                          <Plus size={12} /> Nuevo Indicador
                         </button>
                       )}
                     </TreeNode>
@@ -351,7 +335,7 @@ export default function Estructura() {
             { label: 'Área Estratégica',    color: 'bg-primary-50 border-primary-200 text-primary-700' },
             { label: 'Objetivo General',    color: 'bg-purple-50  border-purple-200  text-purple-700'  },
             { label: 'Objetivo Específico', color: 'bg-orange-50  border-orange-200  text-orange-700'  },
-            { label: 'Meta',                color: 'bg-green-50   border-green-200   text-green-700'   },
+            { label: 'Indicador',           color: 'bg-gray-50    border-gray-200    text-gray-700'    },
           ].map(item => (
             <div key={item.label} className={`flex items-center gap-1.5 px-2.5 py-1 border rounded-lg text-xs font-medium ${item.color}`}>
               <div className="w-2 h-2 rounded-full bg-current opacity-60" />
@@ -376,7 +360,8 @@ export default function Estructura() {
               </div>
             )}
 
-            {/* Campos comunes */}
+            {/* Código y orden (no aplican a indicadores) */}
+            {modal.type !== 'ind' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Código</label>
@@ -388,30 +373,17 @@ export default function Estructura() {
                 />
               </div>
               <div>
-                {modal.type === 'meta' ? (
-                  <>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Año Meta</label>
-                    <input
-                      type="number"
-                      className="input-field"
-                      value={form.anio_meta || ''}
-                      onChange={e => setForm(p => ({ ...p, anio_meta: e.target.value }))}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Orden</label>
-                    <input
-                      type="number"
-                      min="1"
-                      className="input-field"
-                      value={form.orden || 1}
-                      onChange={e => setForm(p => ({ ...p, orden: e.target.value }))}
-                    />
-                  </>
-                )}
+                <label className="block text-sm font-medium text-gray-700 mb-1">Orden</label>
+                <input
+                  type="number"
+                  min="1"
+                  className="input-field"
+                  value={form.orden || 1}
+                  onChange={e => setForm(p => ({ ...p, orden: e.target.value }))}
+                />
               </div>
             </div>
+            )}
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Nombre *</label>
@@ -422,7 +394,7 @@ export default function Estructura() {
                   modal.type === 'area' ? 'Ej: Docencia e Investigación' :
                   modal.type === 'og'   ? 'Ej: Fortalecer la calidad educativa' :
                   modal.type === 'oe'   ? 'Ej: Incrementar la tasa de graduación' :
-                                         'Ej: Aumentar graduados al 85%'
+                                         'Ej: Tasa de graduación oportuna'
                 }
                 value={form.nombre || ''}
                 onChange={e => setForm(p => ({ ...p, nombre: e.target.value }))}
@@ -439,37 +411,78 @@ export default function Estructura() {
               />
             </div>
 
-            {/* Campos exclusivos de Meta */}
-            {modal.type === 'meta' && (
-              <div className="grid grid-cols-3 gap-3">
+            {/* Campos exclusivos del indicador (la meta va en el propio indicador) */}
+            {modal.type === 'ind' && (
+              <>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Línea Base</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Fórmula *</label>
                   <input
-                    type="number" step="any"
-                    className="input-field"
-                    value={form.linea_base ?? 0}
-                    onChange={e => setForm(p => ({ ...p, linea_base: e.target.value }))}
+                    required
+                    className="input-field font-mono"
+                    placeholder="Ej: (Graduados_Oportunos / Total_Matriculados) * 100"
+                    value={form.formula || ''}
+                    onChange={e => setForm(p => ({ ...p, formula: e.target.value }))}
                   />
+                  {variables.length ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                      {variables.map(v => (
+                        <button
+                          type="button" key={v.id}
+                          title={v.descripcion || v.nombre}
+                          onClick={() => setForm(p => ({ ...p, formula: `${p.formula || ''}${p.formula && !/[\s(]$/.test(p.formula) ? ' ' : ''}${v.nombre}` }))}
+                          className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-primary-50 text-primary-700 border border-primary-200 hover:bg-primary-100"
+                        >
+                          {v.nombre}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-amber-600 mt-1">Este plan no tiene variables. Créalas primero en Variables.</p>
+                  )}
+                  <p className="text-xs text-gray-400 mt-1">Haz clic en una variable para agregarla. Solo se pueden usar variables de este plan.</p>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Línea Base</label>
+                    <input
+                      type="number" step="any"
+                      className="input-field"
+                      value={form.linea_base ?? 0}
+                      onChange={e => setForm(p => ({ ...p, linea_base: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Valor Meta *</label>
+                    <input
+                      required type="number" step="any"
+                      className="input-field"
+                      value={form.valor_meta ?? ''}
+                      onChange={e => setForm(p => ({ ...p, valor_meta: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Unidad</label>
+                    <input
+                      className="input-field"
+                      placeholder="%"
+                      value={form.unidad_medida || ''}
+                      onChange={e => setForm(p => ({ ...p, unidad_medida: e.target.value }))}
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Valor Meta *</label>
-                  <input
-                    required type="number" step="any"
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Período de cálculo</label>
+                  <select
                     className="input-field"
-                    value={form.valor_meta || ''}
-                    onChange={e => setForm(p => ({ ...p, valor_meta: e.target.value }))}
-                  />
+                    value={form.periodo_calculo || 'anual'}
+                    onChange={e => setForm(p => ({ ...p, periodo_calculo: e.target.value }))}
+                  >
+                    <option value="anual">Anual</option>
+                    <option value="semestral">Semestral</option>
+                    <option value="trimestral">Trimestral</option>
+                  </select>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Unidad</label>
-                  <input
-                    className="input-field"
-                    placeholder="%"
-                    value={form.unidad_medida || ''}
-                    onChange={e => setForm(p => ({ ...p, unidad_medida: e.target.value }))}
-                  />
-                </div>
-              </div>
+              </>
             )}
 
             <div className="flex justify-end gap-3 pt-2">
